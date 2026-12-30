@@ -1,0 +1,326 @@
+import React, { useState } from "react";
+import { Brand } from "./Brand";
+import { role, demo, api, shop } from "./api";
+import { normalize, fmt, day, dateKey } from "./domain";
+import { subscription } from "../supabase/functions/_shared/shop";
+import { Address } from "./Settings";
+import { validSlug } from "../supabase/functions/_shared/access";
+export function Login({ db, refresh, logout }) {
+  const member = role === "member";
+  const [name, N] = useState(""),
+    [value, V] = useState(db.phone || ""),
+    [sent, S] = useState(false),
+    [code, C] = useState(""),
+    [error, E] = useState(""),
+    [busy, B] = useState(false),
+    [signup, A] = useState(true);
+  async function submit(e) {
+    e.preventDefault();
+    B(true);
+    E("");
+    try {
+      let account = value.trim().toLowerCase();
+      if (member && !/^628\d{7,11}$/.test(normalize(account)))
+        throw Error("Masukkan nomor WhatsApp Indonesia yang valid.");
+      if (!sent && !db.register) {
+        await api.send(account);
+        S(true);
+        return;
+      }
+      let res = db.register ? db : await api.verify(account, code);
+      if (res.register && (db.register || signup)) {
+        const result = await api.write({
+          type: "register",
+          wa: res.phone,
+          name,
+        });
+        if (result.error) throw Error(result.error);
+      }
+      await refresh();
+    } catch (err) {
+      E(err.message);
+    } finally {
+      B(false);
+    }
+  }
+  const heading = {
+    member: signup ? "Daftar Member" : "Masuk Member",
+    login: "Masuk Staf",
+    owner: "Masuk Staf",
+    kasir: "Masuk Staf",
+    super_admin: "Administrator",
+  }[role];
+  return (
+    <main className="wrap gate">
+      <section className="booking">
+        <img src="/chair.png" alt="" />
+        <div>
+          <Brand {...db} />
+          <h2>{heading}</h2>
+          <small>
+            {role === "super_admin"
+              ? "Pengelolaan langganan"
+              : db.address || shop}
+          </small>
+        </div>
+      </section>
+      <section className="sheet">
+        {db.error ? (
+          <>
+            <h2>{db.error}</h2>
+            <p>Periksa akun dan kode cabang.</p>
+            <button className="primary" onClick={refresh}>
+              Cek kembali
+            </button>
+            <button onClick={logout}>Keluar</button>
+          </>
+        ) : (
+          <form onSubmit={submit}>
+            {member && !sent && (signup || db.register) && (
+              <label>
+                Nama lengkap
+                <input
+                  autoComplete="name"
+                  maxLength={50}
+                  required
+                  value={name}
+                  onChange={(e) => N(e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              {member ? "Nomor WhatsApp" : "Email"}
+              <input
+                type={member ? "tel" : "email"}
+                required
+                placeholder={member ? "08…" : "nama@email.com"}
+                disabled={sent || db.register}
+                value={value}
+                onChange={(e) => V(e.target.value)}
+              />
+            </label>
+            {sent && (
+              <label>
+                Kode verifikasi
+                <input
+                  autoFocus
+                  required
+                  inputMode="numeric"
+                  value={code}
+                  onChange={(e) => C(e.target.value)}
+                />
+              </label>
+            )}
+            <small>
+              {demo
+                ? "Demo lokal · gunakan data fiktif. Kode simulasi 123456."
+                : member
+                  ? "Kode verifikasi dikirim melalui SMS."
+                  : "Periksa kode di email Anda."}
+            </small>
+            {error && <p role="alert">{error}</p>}
+            <button className="primary" disabled={busy}>
+              {db.register
+                ? "Simpan profil"
+                : sent
+                  ? "Verifikasi & Masuk"
+                  : "Kirim Kode"}
+            </button>
+            {db.register ? (
+              <button type="button" onClick={logout}>
+                Keluar
+              </button>
+            ) : sent ? (
+              <button
+                type="button"
+                onClick={() => {
+                  S(false);
+                  C("");
+                  E("");
+                }}
+              >
+                Ubah akun
+              </button>
+            ) : (
+              member && (
+                <button
+                  className="signup"
+                  type="button"
+                  onClick={() => A(!signup)}
+                >
+                  {signup ? "Sudah jadi member? Masuk" : "Daftar member baru"}
+                </button>
+              )
+            )}
+          </form>
+        )}
+      </section>
+      {member && db.address && <Address db={db} />}
+    </main>
+  );
+}
+export function Admin({ db, run, show, now }) {
+  return (
+    <>
+      <button
+        className="primary"
+        onClick={() =>
+          show("Tambah barbershop", () => (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                let a = Object.fromEntries(new FormData(e.target));
+                if (validSlug(a.slug)) run({ type: "create", ...a });
+              }}
+            >
+              <label>
+                Nama toko
+                <input name="name" maxLength={40} required />
+              </label>
+              <label>
+                Kode toko (huruf kecil, angka, tanda hubung)
+                <input
+                  name="slug"
+                  pattern="[a-z0-9](?:[a-z0-9]|-){0,47}"
+                  required
+                />
+              </label>
+              {demo && (
+                <label>
+                  Email owner demo
+                  <input name="owner" type="email" required />
+                </label>
+              )}
+              <small>
+                Cabang baru terkunci sampai pembayaran dikonfirmasi.
+              </small>
+              <button className="primary">Buat cabang</button>
+            </form>
+          ))
+        }
+      >
+        + Tambah barbershop
+      </button>
+      <h2>Langganan cabang</h2>
+      <section className="list">
+        {db.shops.map((s) => {
+          const { status } = subscription(s, now);
+          return (
+            <div className="row" key={s.slug}>
+              <div>
+                <strong>
+                  {s.name}{" "}
+                  <em
+                    className={
+                      ["trial", "active"].includes(status) ? "book" : ""
+                    }
+                  >
+                    {status}
+                  </em>
+                </strong>
+                <small>
+                  {s.slug} ·{" "}
+                  {s.subscription_ends_at
+                    ? "Hingga " + fmt(Date.parse(s.subscription_ends_at) - 1)
+                    : "Belum diaktifkan"}
+                </small>
+                {demo && (
+                  <label className="simulate">
+                    <input
+                      type="checkbox"
+                      checked={!!s.simulateLock}
+                      onChange={(e) =>
+                        run({
+                          type: "simulate",
+                          slug: s.slug,
+                          on: e.target.checked,
+                        })
+                      }
+                    />
+                    Simulasi layar terkunci
+                  </label>
+                )}
+              </div>
+              <div className="actions">
+                <button
+                  className="dark"
+                  onClick={() =>
+                    show("Langganan · " + s.name, () => (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const form = new FormData(e.target);
+                          run({
+                            type: "subscription",
+                            slug: s.slug,
+                            enabled: true,
+                            trial: form.get("mode") === "trial",
+                            until_ms:
+                              +new Date(form.get("end") + "T00:00+07:00") + day,
+                          });
+                        }}
+                      >
+                        <label>
+                          Jenis akses
+                          <select name="mode">
+                            <option value="active">Aktif</option>
+                            <option value="trial">Uji coba</option>
+                          </select>
+                        </label>
+                        <label>
+                          Aktif sampai dengan
+                          <input
+                            type="date"
+                            required
+                            name="end"
+                            min={dateKey(now)}
+                            defaultValue={dateKey(
+                              Math.max(now, s.until_ms) + 29 * day,
+                            )}
+                          />
+                        </label>
+                        <button className="primary">Simpan langganan</button>
+                      </form>
+                    ))
+                  }
+                >
+                  Aktifkan / Perpanjang
+                </button>
+                {status !== "suspended" && (
+                  <button
+                    className="link"
+                    onClick={() =>
+                      show("Kunci akses cabang?", () => (
+                        <>
+                          <p>
+                            Semua sesi pelanggan dan staf {s.name} akan
+                            terkunci.
+                          </p>
+                          <button
+                            className="primary"
+                            onClick={() =>
+                              run({
+                                type: "subscription",
+                                slug: s.slug,
+                                enabled: false,
+                                until_ms: s.until_ms,
+                              })
+                            }
+                          >
+                            Konfirmasi suspend
+                          </button>
+                        </>
+                      ))
+                    }
+                  >
+                    Kunci Akses
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+    </>
+  );
+}

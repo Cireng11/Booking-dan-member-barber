@@ -1,0 +1,8 @@
+node_modules/
+dist/
+mobile/webapp/
+.env*
+!.env.example
+*.log
+/*.jpg
+/lock-demo.png

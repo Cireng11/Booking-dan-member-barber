@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/owner", "destination": "/index.html" },
+    { "source": "/kasir", "destination": "/index.html" },
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/sys-admin", "destination": "/index.html" }
+  ]
+}
