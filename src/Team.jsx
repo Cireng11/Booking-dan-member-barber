@@ -8,12 +8,15 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { day, dateKey, time, fmt, money, methods } from "./domain";
+import { demo } from "./api";
 import { Settings } from "./Settings";
 import { BrandSettings } from "./Brand";
 import { Booking } from "./Customer";
 function Scanner({ db, run, target, show }) {
   const video = useRef(),
     [value, V] = useState(""),
+    [newPin, NP] = useState(""),
+    [resetMode, RM] = useState(false),
     [status, S] = useState("Membuka kamera…");
   useEffect(() => {
     let stream,
@@ -122,6 +125,42 @@ function Scanner({ db, run, target, show }) {
                 </button>
               )}
             </>
+          )}
+          {!demo && (
+            resetMode ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run({ type: "reset_pin", member: m.id, pin: newPin.trim() });
+                }}
+              >
+                <label>
+                  PIN baru member (4–6 digit)
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]{4,6}"
+                    minLength={4}
+                    maxLength={6}
+                    required
+                    placeholder="Contoh: 123456"
+                    value={newPin}
+                    onChange={(e) =>
+                      NP(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                  />
+                </label>
+                <button className="dark">Simpan PIN Baru</button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="link"
+                onClick={() => RM(true)}
+              >
+                Reset PIN Member
+              </button>
+            )
           )}
         </>
       ) : (
@@ -272,12 +311,40 @@ export function Cashier({ db, run, show, now }) {
                   </button>
                 )}
                 {!q.here ? (
-                  <button
-                    className="dark"
-                    onClick={() => run({ type: "present", id: q.id })}
-                  >
-                    <Check /> Hadir
-                  </button>
+                  <>
+                    <button
+                      className="dark"
+                      onClick={() => run({ type: "present", id: q.id })}
+                    >
+                      <Check /> Hadir
+                    </button>
+                    {!demo && (
+                      <button
+                        className="link"
+                        onClick={() =>
+                          show("Tandai No-Show?", () => (
+                            <>
+                              <p>
+                                Tandai booking {q.name} sebagai tidak hadir
+                                (no-show)? Counter no-show member akan bertambah
+                                otomatis.
+                              </p>
+                              <button
+                                className="primary"
+                                onClick={() =>
+                                  run({ type: "no_show", id: q.id })
+                                }
+                              >
+                                Konfirmasi No-Show
+                              </button>
+                            </>
+                          ))
+                        }
+                      >
+                        No-Show
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     className="primary"

@@ -31,13 +31,14 @@ export function available(
   now = Date.now(),
   duration = db.minutes,
 ) {
+  const buffer = db.buffer_minutes ?? 0;
   return (
     start >= now &&
     !db.queue.some(
       (q) =>
         q.barber === barber &&
         start < q.start + (q.minutes || 30) * 60000 &&
-        q.start < start + duration * 60000,
+        q.start < start + (duration + buffer) * 60000,
     )
   );
 }
