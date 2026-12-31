@@ -26,7 +26,7 @@ export function Login({ db, refresh, logout }) {
     I("");
     try {
       let account = value.trim().toLowerCase();
-      if (member && !/^628\d{7,11}$/.test(normalize(account)))
+      if (member && !/^628\d{7,12}$/.test(normalize(account)))
         throw Error("Masukkan nomor WhatsApp Indonesia yang valid.");
 
       // Live Supabase mode:

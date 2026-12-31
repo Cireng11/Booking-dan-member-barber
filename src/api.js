@@ -255,10 +255,13 @@ function checkRpc(data, error, fallbackMsg = "Permintaan gagal diproses.") {
 
 async function remote() {
   const { createClient } = await import("@supabase/supabase-js");
+  // Separate storage keys so Supabase Auth never wipes our PIN member session
+  const authStorageKey = session + ":auth";
+  const memberStorageKey = "pangkas:member_session:" + shop;
   const client = createClient(
     import.meta.env.VITE_SUPABASE_URL,
     import.meta.env.VITE_SUPABASE_ANON_KEY,
-    { auth: { storageKey: session } },
+    { auth: { storageKey: authStorageKey } },
   );
 
   // Local state cache for resolving UI names <-> UUIDs cleanly during writes
@@ -274,15 +277,15 @@ async function remote() {
 
   function getMemberSession() {
     try {
-      return JSON.parse(localStorage.getItem(session) || "null");
+      return JSON.parse(localStorage.getItem(memberStorageKey) || "null");
     } catch {
       return null;
     }
   }
 
   function setMemberSession(obj) {
-    if (obj) localStorage.setItem(session, JSON.stringify(obj));
-    else localStorage.removeItem(session);
+    if (obj) localStorage.setItem(memberStorageKey, JSON.stringify(obj));
+    else localStorage.removeItem(memberStorageKey);
   }
 
   async function loadPublicBranch() {
