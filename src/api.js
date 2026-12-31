@@ -660,7 +660,10 @@ async function remote() {
         name: cust?.full_name || bk.customer_name_snapshot || "Tamu",
         barber: barber?.full_name || "Kapster",
         barberId: bk.barber_id,
-        service: svc?.name || Object.keys(cache.servicesByName)[0] || "Layanan",
+        service:
+          svc?.name ||
+          Array.from(cache.servicesByName.keys())[0] ||
+          "Layanan",
         serviceId: bk.service_id || null,
         price: svc ? Number(svc.price) : 0,
         kind: bk.booking_type === "walk_in" ? "Walk-in" : "Booking",
