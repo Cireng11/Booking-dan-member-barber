@@ -10,9 +10,11 @@ export function Login({ db, refresh, logout }) {
   const member = role === "member";
   const [name, N] = useState(""),
     [value, V] = useState(db.phone || ""),
+    [pin, PIN] = useState(""),
     [password, P] = useState(""),
     [sent, S] = useState(false),
     [code, C] = useState(""),
+    [info, I] = useState(""),
     [error, E] = useState(""),
     [busy, B] = useState(false),
     [signup, A] = useState(true);
@@ -21,17 +23,20 @@ export function Login({ db, refresh, logout }) {
     e.preventDefault();
     B(true);
     E("");
+    I("");
     try {
       let account = value.trim().toLowerCase();
-      if (member && !/^628\d{7,11}$/.test(normalize(account)))
+      if (member && !/^628\d{7,12}$/.test(normalize(account)))
         throw Error("Masukkan nomor WhatsApp Indonesia yang valid.");
 
       // Live Supabase mode:
-      // - Member: passwordless via register_or_get_member (tanpa SMS OTP)
+      // - Member: WA + PIN 4–6 digit (bcrypt hash di Postgres, tanpa SMS OTP)
       // - Staff & Super Admin: email + password via Supabase Auth
       if (!demo) {
         if (member) {
-          await api.memberAuth({ phone: account, name, signup });
+          if (!/^\d{4,6}$/.test(pin.trim()))
+            throw Error("PIN harus terdiri dari 4 sampai 6 digit angka.");
+          await api.memberAuth({ phone: account, name, pin: pin.trim(), signup });
         } else {
           await api.staffSignIn(account, password);
         }
@@ -55,6 +60,25 @@ export function Login({ db, refresh, logout }) {
         if (result.error) throw Error(result.error);
       }
       await refresh();
+    } catch (err) {
+      E(err.message);
+    } finally {
+      B(false);
+    }
+  }
+
+  async function forgotPassword() {
+    const email = value.trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      E("Isi email akun staf terlebih dahulu untuk reset password.");
+      return;
+    }
+    B(true);
+    E("");
+    I("");
+    try {
+      await api.requestPasswordReset(email);
+      I("Tautan reset password sudah dikirim ke email Anda.");
     } catch (err) {
       E(err.message);
     } finally {
@@ -119,6 +143,23 @@ export function Login({ db, refresh, logout }) {
                 onChange={(e) => V(e.target.value)}
               />
             </label>
+            {!demo && member && (
+              <label>
+                {signup ? "Buat PIN (4–6 digit)" : "PIN Member"}
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4,6}"
+                  minLength={4}
+                  maxLength={6}
+                  autoComplete={signup ? "new-password" : "current-password"}
+                  required
+                  placeholder="••••••"
+                  value={pin}
+                  onChange={(e) => PIN(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                />
+              </label>
+            )}
             {!demo && !member && (
               <label>
                 Password
@@ -148,9 +189,12 @@ export function Login({ db, refresh, logout }) {
               {demo
                 ? "Demo lokal · gunakan data fiktif. Kode simulasi 123456."
                 : member
-                  ? "Tanpa password · langsung terhubung ke kartu member & QR Anda."
+                  ? signup
+                    ? "Buat PIN 4–6 digit untuk mengamankan kartu member & voucher Anda."
+                    : "Masukkan nomor WA & PIN Anda. Lupa PIN? Minta kasir reset di toko."
                   : "Masuk dengan akun staf yang terdaftar."}
             </small>
+            {info && <p role="status">{info}</p>}
             {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={busy}>
               {!demo
@@ -165,6 +209,16 @@ export function Login({ db, refresh, logout }) {
                     ? "Verifikasi & Masuk"
                     : "Kirim Kode"}
             </button>
+            {!demo && !member && (
+              <button
+                className="signup"
+                type="button"
+                disabled={busy}
+                onClick={forgotPassword}
+              >
+                Lupa password?
+              </button>
+            )}
             {demo && db.register ? (
               <button type="button" onClick={logout}>
                 Keluar
@@ -187,7 +241,9 @@ export function Login({ db, refresh, logout }) {
                   type="button"
                   onClick={() => {
                     A(!signup);
+                    PIN("");
                     E("");
+                    I("");
                   }}
                 >
                   {signup ? "Sudah jadi member? Masuk" : "Daftar member baru"}

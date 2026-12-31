@@ -255,10 +255,13 @@ function checkRpc(data, error, fallbackMsg = "Permintaan gagal diproses.") {
 
 async function remote() {
   const { createClient } = await import("@supabase/supabase-js");
+  // Separate storage keys so Supabase Auth never wipes our PIN member session
+  const authStorageKey = session + ":auth";
+  const memberStorageKey = "pangkas:member_session:" + shop;
   const client = createClient(
     import.meta.env.VITE_SUPABASE_URL,
     import.meta.env.VITE_SUPABASE_ANON_KEY,
-    { auth: { storageKey: session } },
+    { auth: { storageKey: authStorageKey } },
   );
 
   // Local state cache for resolving UI names <-> UUIDs cleanly during writes
@@ -274,15 +277,15 @@ async function remote() {
 
   function getMemberSession() {
     try {
-      return JSON.parse(localStorage.getItem(session) || "null");
+      return JSON.parse(localStorage.getItem(memberStorageKey) || "null");
     } catch {
       return null;
     }
   }
 
   function setMemberSession(obj) {
-    if (obj) localStorage.setItem(session, JSON.stringify(obj));
-    else localStorage.removeItem(session);
+    if (obj) localStorage.setItem(memberStorageKey, JSON.stringify(obj));
+    else localStorage.removeItem(memberStorageKey);
   }
 
   async function loadPublicBranch() {
@@ -316,10 +319,15 @@ async function remote() {
     const { data, error } = await client.rpc("get_member_portal_state", {
       p_branch_slug: shop,
       p_phone_wa: memSess.phone,
+      p_session_token: memSess.sessionToken || null,
     });
     if (error) throw Error(error.message);
     if (data?.error_code === "SUBSCRIPTION_LOCKED") return denied;
-    if (data?.error_code === "MEMBER_NOT_FOUND") {
+    if (
+      ["MEMBER_NOT_FOUND", "SESSION_INVALID", "MEMBER_CARD_NOT_FOUND"].includes(
+        data?.error_code,
+      )
+    ) {
       setMemberSession(null);
       return loadPublicBranch();
     }
@@ -405,6 +413,7 @@ async function remote() {
       opens: hhmm(b.open_time, "09:00"),
       closes: hhmm(b.close_time, "21:00"),
       minutes: b.slot_interval_minutes || 30,
+      buffer_minutes: b.buffer_minutes ?? 15,
       tolerance: b.buffer_minutes ?? 15,
       points: b.stamps_for_free_cut || 10,
       cooldown: b.stamp_cooldown_days ?? 7,
@@ -581,6 +590,16 @@ async function remote() {
     }
 
     const barbers = profiles.filter((p) => p.role === "barber");
+    const barberNamesSet = new Set(barbers.map((b) => b.full_name));
+    const activeCashiers = profiles.filter(
+      (p) => p.role === "cashier" && p.is_active && p.email,
+    );
+    const shownCashierAccounts = activeCashiers
+      .filter((c) => barberNamesSet.has(c.full_name))
+      .map((c) => ({ name: c.full_name, email: c.email }));
+    cache.managedCashierEmails = shownCashierAccounts.map((c) =>
+      c.email.toLowerCase(),
+    );
     const visibleBarbers =
       uiRole === "owner" ? barbers : barbers.filter((b) => b.is_active);
     const servicesList = catalog.filter((c) => c.item_type === "service");
@@ -641,7 +660,10 @@ async function remote() {
         name: cust?.full_name || bk.customer_name_snapshot || "Tamu",
         barber: barber?.full_name || "Kapster",
         barberId: bk.barber_id,
-        service: svc?.name || Object.keys(cache.servicesByName)[0] || "Layanan",
+        service:
+          svc?.name ||
+          Array.from(cache.servicesByName.keys())[0] ||
+          "Layanan",
         serviceId: bk.service_id || null,
         price: svc ? Number(svc.price) : 0,
         kind: bk.booking_type === "walk_in" ? "Walk-in" : "Booking",
@@ -728,6 +750,7 @@ async function remote() {
       opens: hhmm(branch.open_time, "09:00"),
       closes: hhmm(branch.close_time, "21:00"),
       minutes: branch.slot_interval_minutes || 30,
+      buffer_minutes: branch.buffer_minutes ?? 15,
       tolerance: branch.buffer_minutes ?? 15,
       points: branch.stamps_for_free_cut || 10,
       cooldown: branch.stamp_cooldown_days ?? 7,
@@ -735,7 +758,7 @@ async function remote() {
       commission: Number(branch.default_commission_rate ?? 30),
       is_pos_enabled: Boolean(branch.is_pos_enabled),
       staff: visibleBarbers.map((b) => b.full_name),
-      accounts: [],
+      accounts: shownCashierAccounts,
       rates: Object.fromEntries(
         barbers.map((b) => [b.full_name, Number(b.commission_rate || 0)]),
       ),
@@ -809,14 +832,14 @@ async function remote() {
       if (a.type === "add") {
         const barber = cache.barbersByName.get(a.barber);
         const service = cache.servicesByName.get(a.service);
-        const member = cache.membersByToken.get(a.member);
-        if (!barber || !service || !member) {
-          throw Error("Kapster, layanan, atau profil member tidak ditemukan.");
+        if (!barber || !service) {
+          throw Error("Kapster atau layanan tidak ditemukan.");
         }
-        const { data, error } = await client.rpc("create_online_booking", {
-          p_branch_id: branchId,
+        const { data, error } = await client.rpc("member_create_booking", {
+          p_branch_slug: shop,
+          p_phone_wa: memSess.phone,
+          p_session_token: memSess.sessionToken || null,
           p_barber_id: barber.id,
-          p_customer_id: member.profileId,
           p_service_id: service.id,
           p_start_time: new Date(a.start).toISOString(),
         });
@@ -830,6 +853,7 @@ async function remote() {
           p_branch_slug: shop,
           p_phone_wa: memSess.phone,
           p_booking_id: a.id,
+          p_session_token: memSess.sessionToken || null,
         });
         const res = checkRpc(data, error, "Gagal membatalkan booking.");
         if (locked(res)) return denied;
@@ -840,6 +864,7 @@ async function remote() {
         const { data, error } = await client.rpc("member_claim_voucher", {
           p_branch_slug: shop,
           p_phone_wa: memSess.phone,
+          p_session_token: memSess.sessionToken || null,
         });
         const res = checkRpc(data, error, "Gagal klaim voucher.");
         if (locked(res)) return denied;
@@ -990,7 +1015,37 @@ async function remote() {
         await syncCatalogGroup("services", "service", cache.servicesByName);
         await syncCatalogGroup("extras", "product", cache.extrasByName);
 
-        return { message: "Pengaturan cabang berhasil disimpan." };
+        // Sync cashier login accounts via Edge Function (only when accounts added/changed)
+        let extraMsg = "";
+        if (
+          Array.isArray(s.accounts) &&
+          (s.accounts.length > 0 || (cache.managedCashierEmails || []).length > 0)
+        ) {
+          const { data: fnData, error: fnErr } = await client.functions.invoke(
+            "manage-cashier",
+            {
+              body: {
+                branch_id: branchId,
+                accounts: s.accounts,
+                managed_emails: cache.managedCashierEmails || [],
+              },
+            },
+          );
+          if (fnErr) {
+            const errBody = await fnErr.context?.json?.().catch(() => null);
+            if (errBody?.error_code === "SUBSCRIPTION_LOCKED") return denied;
+            throw Error(errBody?.message || "Gagal menyinkronkan akun kasir.");
+          }
+          if (fnData?.success === false) {
+            if (fnData.error_code === "SUBSCRIPTION_LOCKED") return denied;
+            throw Error(fnData.message || "Gagal menyinkronkan akun kasir.");
+          }
+          if (fnData?.created_accounts?.length) {
+            extraMsg = " " + fnData.message;
+          }
+        }
+
+        return { message: "Pengaturan cabang berhasil disimpan." + extraMsg };
       }
 
       throw Error("Aksi owner tidak dikenal.");
@@ -1049,6 +1104,18 @@ async function remote() {
         const res = checkRpc(data, error, "Gagal menandai no-show.");
         if (locked(res)) return denied;
         return { message: "Booking ditandai No-Show." };
+      }
+
+      if (a.type === "reset_pin") {
+        const member = cache.membersByToken.get(a.member);
+        if (!member) throw Error("Member tidak ditemukan.");
+        const { data, error } = await client.rpc("staff_reset_member_pin", {
+          p_member_card_id: member.cardId,
+          p_new_pin: a.pin,
+        });
+        const res = checkRpc(data, error, "Gagal mereset PIN member.");
+        if (locked(res)) return denied;
+        return { message: res.message || "PIN member berhasil direset." };
       }
 
       if (a.type === "finish") {
@@ -1123,8 +1190,8 @@ async function remote() {
     },
     write: (a) => writeAction(a),
 
-    // Passwordless Member Auth via register_or_get_member / get_member_portal_state
-    async memberAuth({ phone, name, signup }) {
+    // Member Auth via WA + PIN 4–6 digit (bcrypt hash + server session_token)
+    async memberAuth({ phone, name, pin, signup }) {
       const normalized = normalize(phone);
       if (signup) {
         if (!cache.branch?.id) {
@@ -1135,28 +1202,28 @@ async function remote() {
           p_branch_id: cache.branch.id,
           p_full_name: name.trim(),
           p_phone_wa: normalized,
+          p_pin: pin,
         });
         const res = checkRpc(data, error, "Gagal mendaftarkan member.");
         if (locked(res)) return denied;
         setMemberSession({
           phone: res.profile.phone_wa,
           name: res.profile.full_name,
+          sessionToken: res.session_token,
         });
         return res;
       } else {
-        const { data, error } = await client.rpc("get_member_portal_state", {
+        const { data, error } = await client.rpc("member_login_with_pin", {
           p_branch_slug: shop,
           p_phone_wa: normalized,
+          p_pin: pin,
         });
-        const res = checkRpc(
-          data,
-          error,
-          "Nomor WA belum terdaftar. Silakan pilih Daftar member baru.",
-        );
+        const res = checkRpc(data, error, "Gagal masuk member.");
         if (locked(res)) return denied;
         setMemberSession({
-          phone: res.member.phone_wa,
-          name: res.member.full_name,
+          phone: res.profile.phone_wa,
+          name: res.profile.full_name,
+          sessionToken: res.session_token,
         });
         return res;
       }
@@ -1169,6 +1236,14 @@ async function remote() {
         password,
       });
       if (error) throw Error("Email atau password salah.");
+    },
+
+    async requestPasswordReset(email) {
+      const { error } = await client.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        { redirectTo: location.origin + "/login" + location.search },
+      );
+      if (error) throw Error(error.message);
     },
 
     // Compatibility stubs for mock-only OTP flow
