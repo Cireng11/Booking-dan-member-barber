@@ -5,15 +5,18 @@ import { normalize, fmt, day, dateKey } from "./domain";
 import { subscription } from "../supabase/functions/_shared/shop";
 import { Address } from "./Settings";
 import { validSlug } from "../supabase/functions/_shared/access";
+
 export function Login({ db, refresh, logout }) {
   const member = role === "member";
   const [name, N] = useState(""),
     [value, V] = useState(db.phone || ""),
+    [password, P] = useState(""),
     [sent, S] = useState(false),
     [code, C] = useState(""),
     [error, E] = useState(""),
     [busy, B] = useState(false),
     [signup, A] = useState(true);
+
   async function submit(e) {
     e.preventDefault();
     B(true);
@@ -22,6 +25,21 @@ export function Login({ db, refresh, logout }) {
       let account = value.trim().toLowerCase();
       if (member && !/^628\d{7,11}$/.test(normalize(account)))
         throw Error("Masukkan nomor WhatsApp Indonesia yang valid.");
+
+      // Live Supabase mode:
+      // - Member: passwordless via register_or_get_member (tanpa SMS OTP)
+      // - Staff & Super Admin: email + password via Supabase Auth
+      if (!demo) {
+        if (member) {
+          await api.memberAuth({ phone: account, name, signup });
+        } else {
+          await api.staffSignIn(account, password);
+        }
+        await refresh();
+        return;
+      }
+
+      // Demo mock mode (tetap utuh untuk smoke test lokal)
       if (!sent && !db.register) {
         await api.send(account);
         S(true);
@@ -43,6 +61,7 @@ export function Login({ db, refresh, logout }) {
       B(false);
     }
   }
+
   const heading = {
     member: signup ? "Daftar Member" : "Masuk Member",
     login: "Masuk Staf",
@@ -50,6 +69,7 @@ export function Login({ db, refresh, logout }) {
     kasir: "Masuk Staf",
     super_admin: "Administrator",
   }[role];
+
   return (
     <main className="wrap gate">
       <section className="booking">
@@ -99,7 +119,20 @@ export function Login({ db, refresh, logout }) {
                 onChange={(e) => V(e.target.value)}
               />
             </label>
-            {sent && (
+            {!demo && !member && (
+              <label>
+                Password
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => P(e.target.value)}
+                />
+              </label>
+            )}
+            {demo && sent && (
               <label>
                 Kode verifikasi
                 <input
@@ -115,22 +148,28 @@ export function Login({ db, refresh, logout }) {
               {demo
                 ? "Demo lokal · gunakan data fiktif. Kode simulasi 123456."
                 : member
-                  ? "Kode verifikasi dikirim melalui SMS."
-                  : "Periksa kode di email Anda."}
+                  ? "Tanpa password · langsung terhubung ke kartu member & QR Anda."
+                  : "Masuk dengan akun staf yang terdaftar."}
             </small>
             {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={busy}>
-              {db.register
-                ? "Simpan profil"
-                : sent
-                  ? "Verifikasi & Masuk"
-                  : "Kirim Kode"}
+              {!demo
+                ? member
+                  ? signup
+                    ? "Daftar & Masuk"
+                    : "Masuk Member"
+                  : "Masuk"
+                : db.register
+                  ? "Simpan profil"
+                  : sent
+                    ? "Verifikasi & Masuk"
+                    : "Kirim Kode"}
             </button>
-            {db.register ? (
+            {demo && db.register ? (
               <button type="button" onClick={logout}>
                 Keluar
               </button>
-            ) : sent ? (
+            ) : demo && sent ? (
               <button
                 type="button"
                 onClick={() => {
@@ -146,7 +185,10 @@ export function Login({ db, refresh, logout }) {
                 <button
                   className="signup"
                   type="button"
-                  onClick={() => A(!signup)}
+                  onClick={() => {
+                    A(!signup);
+                    E("");
+                  }}
                 >
                   {signup ? "Sudah jadi member? Masuk" : "Daftar member baru"}
                 </button>
@@ -159,6 +201,7 @@ export function Login({ db, refresh, logout }) {
     </main>
   );
 }
+
 export function Admin({ db, run, show, now }) {
   return (
     <>
