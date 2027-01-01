@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { RotateCcw, Delete } from "lucide-react";
 import { Brand } from "./Brand";
 import { role, demo, api, shop } from "./api";
 import { normalize, fmt, day, dateKey } from "./domain";
@@ -19,7 +20,24 @@ export function Login({ db, refresh, logout, recovery, onRecovered }) {
     [info, I] = useState(""),
     [error, E] = useState(""),
     [busy, B] = useState(false),
-    [signup, A] = useState(false);
+    [signup, A] = useState(false),
+    [intro, Intro] = useState(() => !sessionStorage.getItem("zone-intro-seen")),
+    [introStage, IntroStage] = useState("loading");
+
+  useEffect(() => {
+    if (!intro) return;
+    const openTimer = setTimeout(() => IntroStage("opening"), 1700);
+    const finishTimer = setTimeout(() => enterIntro(), 3000);
+    return () => {
+      clearTimeout(openTimer);
+      clearTimeout(finishTimer);
+    };
+  }, [intro]);
+
+  function enterIntro() {
+    sessionStorage.setItem("zone-intro-seen", "1");
+    Intro(false);
+  }
 
   async function submitRecovery(e) {
     e.preventDefault();
@@ -124,6 +142,21 @@ export function Login({ db, refresh, logout, recovery, onRecovered }) {
         super_admin: "Administrator",
       }[role];
 
+  if (intro && !recovery && !db.error) return (
+    <main className={`zone-intro ${introStage === "opening" ? "is-opening" : ""}`} aria-label="Intro Zone Hair Cut">
+      <div className="intro-doors"><i /><i /></div>
+      <div className="intro-content">
+        <div className="pole-orbit"><span className="pole-bulb"/><span className="pole-core"/><span className="pole-cap"/></div>
+        <p className="eyebrow">PADANG · EST. 2024</p>
+        <h1>ZONE <em>HAIR CUT</em></h1>
+        <p className="intro-caption">A quieter kind of sharp.</p>
+        <div className="intro-progress"><i/></div>
+        <small>Menyiapkan kursi terbaik untuk Anda</small>
+        <button className="intro-enter" onClick={enterIntro}>{introStage === "loading" ? "Lewati intro" : "Masuk ke barbershop"} <span>↗</span></button>
+      </div>
+    </main>
+  );
+
   return (
     <main className="wrap gate">
       <section className="booking">
@@ -206,7 +239,8 @@ export function Login({ db, refresh, logout, recovery, onRecovered }) {
               />
             </label>
             {!demo && member && (
-              <label>
+              <div className="pin-panel">
+                <label>
                 {signup ? "Buat PIN (4–6 digit)" : "PIN Member"}
                 <input
                   type="password"
@@ -222,7 +256,12 @@ export function Login({ db, refresh, logout, recovery, onRecovered }) {
                     PIN(e.target.value.replace(/\D/g, "").slice(0, 6))
                   }
                 />
-              </label>
+                </label>
+                <div className="pin-dots" aria-hidden="true">{Array.from({length:6},(_,i)=><i key={i} className={i<pin.length?"filled":""}/>)}</div>
+                <div className="pin-pad" aria-label="Keypad PIN">
+                  {["1","2","3","4","5","6","7","8","9","clear","0","back"].map((key)=><button type="button" key={key} aria-label={key==="clear"?"Hapus PIN":key==="back"?"Hapus satu angka":key} onClick={()=>PIN(key==="clear"?"":key==="back"?pin.slice(0,-1):(pin+key).slice(0,6))}>{key==="clear"?"C":key==="back"?<Delete size={18}/>:key}</button>)}
+                </div>
+              </div>
             )}
             {!demo && !member && (
               <label>

@@ -49,15 +49,12 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
     return <p>Kapster atau layanan belum tersedia. Hubungi cabang.</p>;
   if (walk) slots.unshift(instant);
   const stationState = (person) => {
-    if (person === barber && slot) return "Dipilih";
-    const busy = db.queue.some(
-      (q) =>
-        q.barber === person &&
-        q.here &&
-        now >= q.start &&
-        now < q.start + (q.minutes || db.minutes) * 60000,
+    const at = slot || now;
+    const booking = db.queue.find((q) =>
+      q.barber === person && at < q.start + (q.minutes || db.minutes) * 60000 && q.start < at + duration * 60000,
     );
-    return busy ? "Sedang melayani" : "Tersedia";
+    if (booking) return booking.here ? "Sedang dipangkas" : "Sudah dipesan";
+    return person === barber && slot ? "Kursi kamu · siap" : "Kursi siap";
   };
   return (
     <>
@@ -70,7 +67,7 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
         {staff.map((b) => (
           <button
             key={b}
-            className="station"
+            className={`station ${stationState(b).startsWith("Sedang") ? "is-occupied" : stationState(b).startsWith("Kursi kamu") ? "is-selected" : stationState(b) === "Sudah dipesan" ? "is-booked" : "is-available"}`}
             aria-pressed={barber === b}
             onClick={() => {
               B(b);
@@ -84,10 +81,13 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
             <span className="station-scene">
               <span className="station-mirror" />
               <span className="station-floor" />
+              {stationState(b) === "Kursi kamu" && <span className="seat-spotlight" />}
+              {(stationState(b).startsWith("Sedang") || stationState(b) === "Sudah dipesan") && <span className="seat-occupied"><i /><b>✂</b></span>}
+              {stationState(b).startsWith("Kursi kamu") && <span className="seat-avatar"><i /></span>}
               <img src="/chair-lux.png" alt="" />
             </span>
             <span className="station-caption">
-              <b>{b}</b>
+              <b><small>CHAIR {String(staff.indexOf(b) + 1).padStart(2, "0")}</small>{b}</b>
               <small>{stationState(b)}</small>
             </span>
           </button>
@@ -138,6 +138,7 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
             onClick={() => T(t)}
           >
             {walk && !i ? "Kini" : time(t)}
+            {!walk && <small>{staff.filter((person) => available(db, person, t, now, duration)).length} kursi kosong</small>}
           </button>
         ))}
       </div>
