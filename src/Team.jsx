@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import {
   ScanLine,
   Plus,
@@ -7,8 +8,8 @@ import {
   Check,
   ChevronRight,
 } from "lucide-react";
-import { day, dateKey, time, fmt, money, methods } from "./domain";
-import { demo } from "./api";
+import { day, dateKey, time, fmt, money, methods, normalize } from "./domain";
+import { demo, api } from "./api";
 import { Settings } from "./Settings";
 import { BrandSettings } from "./Brand";
 import { Booking } from "./Customer";
@@ -40,9 +41,15 @@ function Scanner({ db, run, target, show }) {
         S("Arahkan kamera ke QR member.");
         let c = document.createElement("canvas"),
           ctx = c.getContext("2d", { willReadFrequently: true });
-        c.width = 400;
-        c.height = (400 * el.videoHeight) / el.videoWidth;
         timer = setInterval(() => {
+          if (!el.videoWidth || !el.videoHeight) return;
+          if (!c.height) {
+            c.width = 400;
+            c.height = Math.max(
+              1,
+              Math.round((400 * el.videoHeight) / el.videoWidth),
+            );
+          }
           ctx.drawImage(el, 0, 0, c.width, c.height);
           let code = decode(
             ctx.getImageData(0, 0, c.width, c.height).data,
@@ -66,23 +73,49 @@ function Scanner({ db, run, target, show }) {
       stream?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+  const query = value.trim();
+  const phone = normalize(query);
   let m = db.members.find(
-    (m) => m.id.toUpperCase() === value.trim().toUpperCase(),
+    (m) =>
+      m.id.toUpperCase() === query.toUpperCase() ||
+      (phone && normalize(m.wa) === phone),
   );
+  let ticket;
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed?.type === "booking")
+      ticket = db.queue.find((q) => q.id === parsed.id);
+  } catch {}
   let q = m && db.queue.find((q) => q.member === m.id);
   return (
     <>
       <video muted playsInline ref={video} />
       <small>{status}</small>
       <label>
-        ID member
+        ID member atau nomor WA
         <input
-          placeholder="PG-1024"
+          placeholder="Scan QR atau isi nomor WA"
           value={value}
           onChange={(e) => V(e.target.value)}
         />
       </label>
-      {m ? (
+      {ticket ? (
+        <div className="scanner-result">
+          <h3>
+            {ticket.name} · {ticket.service}
+          </h3>
+          <p>
+            {fmt(ticket.start)} · {time(ticket.start)} WIB · {ticket.barber}
+          </p>
+          <button
+            className="primary"
+            disabled={ticket.here}
+            onClick={() => run({ type: "present", id: ticket.id })}
+          >
+            {ticket.here ? "Sudah hadir" : "Check-in"}
+          </button>
+        </div>
+      ) : m ? (
         <>
           <h3>
             {m.name} · {m.stamps}/{db.points}
@@ -126,8 +159,8 @@ function Scanner({ db, run, target, show }) {
               )}
             </>
           )}
-          {!demo && (
-            resetMode ? (
+          {!demo &&
+            (resetMode ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -153,15 +186,10 @@ function Scanner({ db, run, target, show }) {
                 <button className="dark">Simpan PIN Baru</button>
               </form>
             ) : (
-              <button
-                type="button"
-                className="link"
-                onClick={() => RM(true)}
-              >
+              <button type="button" className="link" onClick={() => RM(true)}>
                 Reset PIN Member
               </button>
-            )
-          )}
+            ))}
         </>
       ) : (
         value && <p>ID belum dikenali.</p>
@@ -169,7 +197,7 @@ function Scanner({ db, run, target, show }) {
     </>
   );
 }
-function Checkout({ q, db, run, pos }) {
+function Checkout({ q, db, run, pos, show }) {
   const member = db.members.find((m) => m.id === q.member);
   const [note, N] = useState(""),
     [items, I] = useState([]),
@@ -177,6 +205,8 @@ function Checkout({ q, db, run, pos }) {
     [free, F] = useState(false);
   const { services, extras } = db;
   const price = free ? 0 : (q.price ?? services[q.service]);
+  const total =
+    price + items.reduce((sum, name) => sum + (extras[name] || 0), 0);
   return (
     <>
       <h3>
@@ -241,8 +271,8 @@ function Checkout({ q, db, run, pos }) {
       {!member && <p>Tamu tanpa member tidak menerima stamp.</p>}
       <button
         className="primary"
-        onClick={() =>
-          run({
+        onClick={async () => {
+          const saved = await run({
             type: "finish",
             id: q.id,
             member: q.member,
@@ -251,8 +281,39 @@ function Checkout({ q, db, run, pos }) {
             items,
             method,
             free,
-          })
-        }
+          });
+          if (saved && pos)
+            show("Bukti Transaksi", () => (
+              <div className="receipt">
+                <strong>{db.branch_name || db.name || "Pangkas"}</strong>
+                <small>
+                  {fmt(saved.receipt?.paidAt || Date.now())} · {time(saved.receipt?.paidAt || Date.now())} WIB
+                </small>
+                <p>
+                  {q.name} · Kapster {q.barber}
+                </p>
+                {demo || saved.receipt ? (
+                  <>
+                    <p>{q.service}{items.length ? ` · ${items.join(", ")}` : ""}</p>
+                    <hr />
+                    <div className="between">
+                      <strong>Total</strong>
+                      <strong>{money(saved.receipt?.total ?? total)}</strong>
+                    </div>
+                    <p>{free ? "Voucher layanan digunakan · " : ""}{saved.receipt?.method || method}</p>
+                    <QRCodeSVG
+                      value={JSON.stringify({ type: "receipt", booking: q.id, transaction: saved.receipt?.id || null })}
+                      size={130}
+                      marginSize={2}
+                    />
+                    <small>Transaksi disimpan di sistem.</small>
+                  </>
+                ) : (
+                  <p>Transaksi selesai. Detail pembayaran belum dapat dimuat. Periksa Audit Log Owner.</p>
+                )}
+              </div>
+            ));
+        }}
       >
         {pos ? "Simpan Transaksi" : "Konfirmasi Selesai"}
         {member && !free ? " (+1 Stamp)" : ""}
@@ -262,6 +323,9 @@ function Checkout({ q, db, run, pos }) {
 }
 export function Cashier({ db, run, show, now }) {
   const pos = db.is_pos_enabled;
+  const today = dateKey(now);
+  const finishedToday = (db.visits || []).filter((v) => dateKey(v.at) === today);
+  const activeToday = db.queue.filter((q) => dateKey(q.start) === today);
   const scan = (target) =>
     show("Scan QR Member", (ctx) => <Scanner {...ctx} target={target} />);
   return (
@@ -282,97 +346,188 @@ export function Cashier({ db, run, show, now }) {
           Lock Walk-in
         </button>
       </div>
+      <div className="metrics cashier-summary" aria-label="Ringkasan hari ini">
+        <section><small>Antrean hari ini</small><h3>{activeToday.length}</h3></section>
+        <section><small>Selesai hari ini</small><h3>{finishedToday.length}</h3></section>
+        <section><small>Stamp keluar</small><h3>{finishedToday.filter((v) => v.stamp).length}</h3></section>
+      </div>
       <section className="list">
         {!db.queue.length && <p>Belum ada antrean.</p>}
         {[...db.queue]
           .sort((a, b) => a.start - b.start)
-          .map((q) => (
-            <div key={q.id} className="row">
-              <div>
-                <strong>
-                  {dateKey(now) !== dateKey(q.start) && fmt(q.start)}{" "}
-                  {time(q.start)}{" "}
-                  <em className={q.kind === "Booking" ? "book" : ""}>
-                    {q.kind}
-                  </em>
-                </strong>
-                <h3>{q.name}</h3>
-                <small>
-                  {q.service} · {q.barber} {q.here ? "· Hadir" : ""}
-                </small>
-              </div>
-              <div className="actions">
-                {!q.member && (
-                  <button
-                    onClick={() => scan(q.id)}
-                    aria-label="Tautkan member"
-                  >
-                    <ScanLine />
-                  </button>
-                )}
-                {!q.here ? (
-                  <>
+          .map((q) => {
+            const member = q.member
+              ? db.members.find((m) => m.id === q.member)
+              : null;
+            return (
+              <div key={q.id} className="row">
+                <div>
+                  <strong>
+                    {dateKey(now) !== dateKey(q.start) && fmt(q.start)}{" "}
+                    {time(q.start)}{" "}
+                    <em className={q.kind === "Booking" ? "book" : ""}>
+                      {q.kind}
+                    </em>
+                    {member?.voucher && <em>Voucher aktif</em>}
+                  </strong>
+                  <h3>{q.name}</h3>
+                  <small>
+                    {q.service} · {q.barber} {q.here ? "· Hadir" : ""}
+                    {member ? ` · ${member.stamps}/${db.points} stamp` : ""}
+                  </small>
+                </div>
+                <div className="actions">
+                  {!q.member && (
                     <button
-                      className="dark"
-                      onClick={() => run({ type: "present", id: q.id })}
+                      onClick={() => scan(q.id)}
+                      aria-label="Tautkan member"
                     >
-                      <Check /> Hadir
+                      <ScanLine />
                     </button>
-                    {!demo && (
+                  )}
+                  {!q.here ? (
+                    <>
                       <button
-                        className="link"
-                        onClick={() =>
-                          show("Tandai No-Show?", () => (
-                            <>
-                              <p>
-                                Tandai booking {q.name} sebagai tidak hadir
-                                (no-show)? Counter no-show member akan bertambah
-                                otomatis.
-                              </p>
-                              <button
-                                className="primary"
-                                onClick={() =>
-                                  run({ type: "no_show", id: q.id })
-                                }
-                              >
-                                Konfirmasi No-Show
-                              </button>
-                            </>
-                          ))
-                        }
+                        className="dark"
+                        onClick={() => run({ type: "present", id: q.id })}
                       >
-                        No-Show
+                        <Check /> Hadir
                       </button>
-                    )}
-                  </>
-                ) : (
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      show(
-                        pos ? "Selesai & Bayar" : "Selesaikan Kunjungan",
-                        (ctx) => <Checkout {...ctx} q={q} pos={pos} />,
-                      )
-                    }
-                  >
-                    {pos
-                      ? "Selesai & Bayar"
-                      : q.member
-                        ? "Selesai (+1 Stamp)"
-                        : "Selesai"}
-                    <ChevronRight />
-                  </button>
-                )}
+                      {!demo && (
+                        <button
+                          className="link"
+                          onClick={() =>
+                            show("Tandai No-Show?", () => (
+                              <>
+                                <p>
+                                  Tandai booking {q.name} sebagai tidak hadir
+                                  (no-show)? Counter no-show member akan
+                                  bertambah otomatis.
+                                </p>
+                                <button
+                                  className="primary"
+                                  onClick={() =>
+                                    run({ type: "no_show", id: q.id })
+                                  }
+                                >
+                                  Konfirmasi No-Show
+                                </button>
+                              </>
+                            ))
+                          }
+                        >
+                          No-Show
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        show(
+                          pos ? "Selesai & Bayar" : "Selesaikan Kunjungan",
+                          (ctx) => <Checkout {...ctx} q={q} pos={pos} />,
+                        )
+                      }
+                    >
+                      {pos
+                        ? "Selesai & Bayar"
+                        : q.member
+                          ? "Selesai (+1 Stamp)"
+                          : "Selesai"}
+                      <ChevronRight />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
       </section>
     </>
   );
 }
 export function Owner({ db, run, now, show }) {
   const on = db.is_pos_enabled;
-  const log = db.visits.filter((v) => dateKey(v.at) === dateKey(now));
+  const today = dateKey(now);
+  const [auditDate, setAuditDate] = useState(today);
+  const [remoteLog, setRemoteLog] = useState(null);
+  const [loadingLog, setLoadingLog] = useState(false);
+  const [memberQuery, setMemberQuery] = useState("");
+  useEffect(() => {
+    if (auditDate === today) {
+      setRemoteLog(null);
+      return;
+    }
+    let active = true;
+    setLoadingLog(true);
+    api
+      .loadVisitsByDate(auditDate)
+      .then((rows) => {
+        if (active) setRemoteLog(rows);
+      })
+      .catch(() => {
+        if (active) setRemoteLog([]);
+      })
+      .finally(() => {
+        if (active) setLoadingLog(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [auditDate, today]);
+  const log =
+    auditDate === today
+      ? db.visits.filter((v) => dateKey(v.at) === today)
+      : remoteLog || [];
+  const filteredMembers = db.members.filter((m) => {
+    const q = memberQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (m.name || "").toLowerCase().includes(q) ||
+      (m.wa || "").toLowerCase().includes(q) ||
+      (m.id || "").toLowerCase().includes(q)
+    );
+  });
+  function exportCsv() {
+    const header = [
+      "Jam",
+      "Pelanggan",
+      "Kapster",
+      "Layanan",
+      "Stamp",
+      "Voucher",
+      "Metode",
+      "Total",
+      "Komisi",
+      "Catatan",
+    ];
+    const escape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = log.map((v) =>
+      [
+        time(v.at),
+        v.name || "Tamu",
+        v.barber,
+        v.service,
+        v.stamp ? "Ya" : "Tidak",
+        v.free ? "Ya" : "Tidak",
+        v.method || "",
+        v.total ?? "",
+        v.commission ?? "",
+        v.note || "",
+      ]
+        .map(escape)
+        .join(","),
+    );
+    const blob = new Blob([[header.join(","), ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-${auditDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
   const due = db.members
     .filter((m) => m.last && now - m.last > db.retention * day)
     .sort((a, b) => a.last - b.last);
@@ -419,7 +574,27 @@ export function Owner({ db, run, now, show }) {
         </div>
       </section>
       <Settings db={db} show={show} />
-      <h2>Audit Log Harian</h2>
+      <div className="between heading">
+        <h2>Audit Log Harian</h2>
+        <div className="actions">
+          <input
+            type="date"
+            aria-label="Tanggal audit"
+            value={auditDate}
+            max={today}
+            onChange={(e) => setAuditDate(e.target.value || today)}
+          />
+          <button
+            type="button"
+            className="dark"
+            disabled={!log.length || loadingLog}
+            onClick={exportCsv}
+          >
+            Export CSV
+          </button>
+        </div>
+      </div>
+      {loadingLog && <small>Memuat data tanggal {auditDate}…</small>}
       <div className="metrics">
         {stats.map(([k, v]) => (
           <section key={k}>
@@ -451,7 +626,7 @@ export function Owner({ db, run, now, show }) {
         </>
       )}
       <details>
-        <summary>Rincian kunjungan hari ini</summary>
+        <summary>Rincian kunjungan ({log.length})</summary>
         {log.map((v) => (
           <div className="row" key={v.id}>
             {time(v.at)} · {v.name || "Tamu"} · {v.barber} ·{" "}
@@ -460,6 +635,38 @@ export function Owner({ db, run, now, show }) {
           </div>
         ))}
       </details>
+      <h2>Daftar Member ({db.members.length})</h2>
+      <section className="list">
+        <div className="row">
+          <input
+            type="search"
+            placeholder="Cari nama, WA, atau ID member…"
+            value={memberQuery}
+            onChange={(e) => setMemberQuery(e.target.value)}
+            style={{ width: "100%" }}
+          />
+        </div>
+        {filteredMembers.length ? (
+          filteredMembers.slice(0, 50).map((m) => (
+            <div className="row" key={m.id}>
+              <div>
+                <strong>
+                  {m.name}{" "}
+                  {m.voucher && <em className="book">Voucher aktif</em>}
+                </strong>
+                <small>
+                  {m.wa || m.id} · {m.stamps}/{db.points} stamp
+                </small>
+              </div>
+              <small>
+                {m.last ? "Terakhir " + fmt(m.last) : "Belum ada kunjungan"}
+              </small>
+            </div>
+          ))
+        ) : (
+          <p>Member tidak ditemukan.</p>
+        )}
+      </section>
       <h2>Waktunya Cukur Lagi</h2>
       <section className="list">
         {due.length ? (

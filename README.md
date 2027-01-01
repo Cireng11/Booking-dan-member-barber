@@ -1,59 +1,43 @@
-# Pangkas · PWA dan Flutter WebView
+# Pangkas Barbershop
 
-## Coba di komputer
+Antarmuka utama memakai React, Vite, dan PWA. Folder `mobile/` adalah aplikasi Flutter yang membuka hasil build PWA melalui WebView. Data diatur melalui adapter `src/api.js`, dengan pilihan demo lokal atau Supabase.
 
-Jalankan `npm.cmd ci` pada instalasi baru, lalu `npm.cmd run dev`. Gunakan alamat Vite yang tercetak. Di Chrome, buka halaman berbeda di beberapa tab agar pembaruan data langsung terlihat. Mode mock menyimpan data pada browser dan origin yang sama. Jangan gunakan data asli. Kode demo adalah **123456**.
+## Menjalankan proyek
 
-| Halaman | Akun contoh untuk toko utama |
-|---|---|
-| / | Daftar dengan nama dan nomor WA fiktif atau pilih Masuk untuk akun Raka 081200000010 |
-| /login → /kasir | kasir@demo.test |
-| /login → /owner | owner@demo.test |
-| /sys-admin | admin@demo.test |
+Di PowerShell gunakan `npm.cmd` agar tidak terhalang kebijakan `npm.ps1`.
 
-Untuk cabang lain tambahkan `?shop=kode-toko` di akhir URL. Contoh `/owner?shop=zone`. Tanpa parameter, kode toko adalah `utama`. Berikan URL pelanggan saja ke pelanggan. Owner dan kasir memakai satu sesi staf per toko. Akun menentukan dashboard setelah login. Sesi pelanggan dan super admin terpisah. Gunakan Keluar setelah selesai di perangkat bersama.
-
-1. Super admin menambah toko. Cabang baru berstatus suspended. Pilih Aktifkan / Perpanjang lalu tentukan jenis akses trial atau active dan tanggal akhir (inklusif, WIB). Jika waktunya habis status menjadi expired. Kunci Akses mengubahnya ke suspended. Pembayaran diperiksa manual. Di mode mock buka toko di tab kedua dan centang Simulasi layar terkunci untuk menguji SUBSCRIPTION_LOCKED tanpa mengubah masa aktif. Hapus centang untuk mengembalikan status sesungguhnya.
-2. Owner mengatur identitas, kapster, layanan, harga, produk, jam, durasi slot, toleransi, target stamp, jeda, komisi dan retensi. Harga layanan, durasi dan persentase komisi disalin saat booking. Menu Layanan menentukan tipe service, Produk menentukan product. Nonaktifkan item untuk menyembunyikannya tanpa menghapus riwayat. Jam menggunakan WIB. Hapus email untuk mencabut akses kasir. Nama kapster tanpa email tetap muncul di booking. Kasir memiliki akses antrean seluruh cabang.
-3. Di Lokasi & aturan cabang isi nama cabang, alamat dan tautan Google Maps. Jika tidak ada tautan, aplikasi memakai koordinat untuk petunjuk arah atau mencari alamat di Maps. Tidak ada permintaan GPS pelanggan.
-4. QR adalah ID pencarian. POS mencatat metode pembayaran. Transaksi voucher tidak memberi stamp baru. Foto logo diubah menjadi PNG maksimum 256 piksel, nama aplikasi terpasang dan ikon launcher tetap bawaan.
-
-## Supabase untuk pengembangan integrasi
-
-Mode demo menyimpan seluruh data di localStorage dan tidak melindungi akses produksi. Jangan menjual akses dengan mode mock. Kode berikut merupakan rancangan integrasi yang perlu diuji pada proyek Supabase staging terpisah.
-
-1. Terapkan [migrasi SQL](supabase/migrations/202612280001_barber.sql) lalu [migrasi langganan](supabase/migrations/202612280002_subscription.sql) satu kali pada proyek dengan Supabase Auth dan publikasi supabase_realtime. Deploy [Edge Function barber](supabase/functions/barber/index.ts) beserta folder _shared dengan `supabase functions deploy barber` dari proyek yang sudah terhubung. Fungsi memeriksa token lewat auth.getUser. Jangan menaruh service role key di Vite.
-2. Konfigurasikan provider SMS untuk OTP nomor HP. Atur template login dan konfirmasi email agar menampilkan kode `{{ .Token }}`. Pelanggan memverifikasi nomor WA melalui SMS. Kasir perlu email yang didaftarkan owner. Supabase Auth harus mengizinkan pembuatan akun menggunakan OTP. Akun Auth saja tidak memberi hak staf.
-3. Buat akun admin dan owner melalui Supabase Auth, verifikasi email, lalu gunakan UUID yang benar di SQL Editor. Ganti placeholder sebelum menjalankan contoh berikut.
-
-```sql
--- Satu kali untuk akun pengelola platform.
-insert into public.barber_admins (user_id)
-values ('UUID-ADMIN'::uuid) on conflict do nothing;
+```powershell
+Copy-Item .env.example .env.local
+npm.cmd ci
+npm.cmd run dev
 ```
 
-4. Salin .env.example menjadi .env.local. Set VITE_DATA_SOURCE=supabase, VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY publik. Restart Vite atau build ulang. Login di /sys-admin dan buat toko, misalnya `utama`. Hubungkan owner di SQL Editor. Tidak ada opsi naik peran di UI.
+Isi `VITE_DATA_SOURCE=mock` untuk demo. Kode verifikasi demo adalah `123456`. Untuk Supabase isi `VITE_DATA_SOURCE=supabase`, `VITE_SUPABASE_URL`, dan `VITE_SUPABASE_ANON_KEY` dengan publishable key proyek. `.env.local` tidak boleh di-commit. Password PostgreSQL dan service role key tidak boleh dimasukkan ke kode frontend.
 
-```sql
-update public.barber_shops
-set owner_id = 'UUID-OWNER'::uuid
-where slug = 'utama'
-returning slug, owner_id;
+| Rute | Fungsi |
+| --- | --- |
+| `/` | Daftar atau masuk member dengan WA dan PIN, kartu stamp, booking, tiket QR, riwayat |
+| `/login` | Login owner dan kasir, lalu diarahkan ke dashboard sesuai role |
+| `/kasir` | Antrean, check-in, QR atau nomor WA, walk-in, POS atau stamp saja |
+| `/owner` | Pengaturan cabang, kapster, katalog, audit, retensi |
+| `/sys-admin` | Panel platform tersembunyi untuk akses langganan |
+
+Cabang default memakai slug `utama`. Untuk cabang lain tambahkan `?shop=slug-cabang` pada URL. Pemilih cabang tersedia di halaman pelanggan. Kapster dapat dikelola owner tanpa akun. Jika diberi email akses kasir, ia masuk melalui `/login` sebagai kasir.
+
+## Build, tes, dan deploy
+
+```powershell
+npm.cmd test
+npm.cmd run build
+npm.cmd run preview
 ```
 
-5. Aktifkan toko setelah pembayaran dikonfirmasi. Tes akun beda cabang, penolakan token, pencabutan akun, kedaluwarsa, konflik slot, SMS, email, tautan peta, kamera dan sinkronisasi lintas perangkat sebelum rilis. Realtime hanya menyebarkan kode toko dan revisi. Pemeriksaan ulang berjalan tiap 30 detik. Data operasional tersimpan sebagai JSON per toko dengan pengecekan revisi untuk prototipe. Untuk volume besar, pisahkan tabel transaksi, katalog dan akun, gunakan Storage untuk logo dan siapkan audit pembayaran. Verifikasi kembali konfigurasi akses, retensi data serta batas OTP sebelum pemakaian komersial.
+`npm.cmd test` menguji alur demo di Chrome dengan build terpisah. `npm.cmd run build` menghasilkan `dist/` untuk hosting PWA dan menyalin hasilnya ke `mobile/webapp/`. Hosting harus mengarahkan rute aplikasi yang tidak ditemukan ke `index.html`. Konfigurasi Vercel ada di repo. Saat deploy, salin tiga variabel `VITE_*` dari `.env.local` ke environment hosting, lalu build ulang.
 
-## Build dan tes
+Untuk Android, jalankan `flutter pub get`, `flutter analyze`, dan `flutter build apk` dari folder `mobile/` setelah build web. Flutter dapat membuka aset web lokal atau domain HTTPS melalui `--dart-define=PWA_URL=https://domain.example`. Build rilis memerlukan signing Android atau iOS milik pemilik aplikasi.
 
-- `npm.cmd run build` menghasilkan dist dan menyalin aset ke mobile/webapp.
-- `npm.cmd run preview` untuk uji PWA. Hosting perlu fallback halaman ke index.html untuk rute peran. Konfigurasi Vercel sudah disediakan.
-- `npm.cmd test` setelah build mock menjalankan Playwright di Google Chrome. Jangan arahkan ke data produksi.
-- Dari folder mobile, jalankan `flutter pub get` dan `flutter run`. Default APK membuka pelanggan dengan aset lokal melalui 127.0.0.1 port 38429. Untuk aplikasi staf dapat gunakan `flutter run --dart-define=START_PATH=/login?shop=utama`. Untuk PWA online gunakan `flutter run --dart-define=PWA_URL=https://domain-anda.example/login?shop=utama`. Gunakan domain HTTPS tepercaya. Android memerlukan compile SDK 37, iOS memerlukan macOS dan Xcode. Siapkan signing produksi sendiri.
+## Backend dan keamanan
 
-## Struktur
+Proyek Supabase live saat ini memakai tabel relasional seperti `branches`, `profiles`, `bookings`, `member_cards`, `catalog_items`, dan `transactions`, beserta RPC untuk member, booking, stamp, dan langganan. Migrasi di folder `supabase/migrations/` adalah prototipe awal dengan skema berbeda. **Jangan jalankan migrasi lama itu pada proyek Supabase live.** Simpan migrasi skema live dan Edge Function `manage-cashier` dari tim backend dalam version control sebelum serah terima.
 
-- src/main.jsx dan src/Access.jsx mengatur sesi, akses dan admin.
-- src/Settings.jsx dan src/Brand.jsx mengatur konfigurasi cabang.
-- src/Customer.jsx dan src/Team.jsx memuat tampilan operasional. Tampilan dan animasi di src/style.css.
-- src/api.js menangani adapter lokal dan Supabase. supabase/functions/_shared berisi aturan akses dan transaksi yang dipakai keduanya.
-- mobile/lib/main.dart menangani WebView, izin perangkat dan tautan eksternal.
+Hak akses owner, kasir, dan super admin harus diputuskan oleh Supabase Auth, profil, dan RLS. Mode mock hanya untuk desain dan demo lokal. Penagihan langganan pada panel admin diperiksa manual. Alur penulisan live perlu uji staging sebelum digunakan untuk pembayaran nyata. Detail hasil verifikasi dan batasannya dicatat di [HANDOVER.md](HANDOVER.md).

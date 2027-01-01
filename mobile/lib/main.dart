@@ -28,9 +28,10 @@ Future<void> serve(HttpRequest req) async {
       : req.uri.path;
   final type = mime[path.split('.').last];
   try {
+    final host = req.headers.host;
     if (type == null ||
         req.method != 'GET' ||
-        req.headers.host != '127.0.0.1' ||
+        (host != '127.0.0.1' && host != '127.0.0.1:38429') ||
         !RegExp(r'^/(assets/)?[a-zA-Z0-9_.-]+$').hasMatch(path)) {
       req.response.statusCode = 404;
       return;
@@ -157,22 +158,34 @@ class _BarberState extends State<BarberApp> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xfffaf9f6),
-    body: SafeArea(
-      child: failed
-          ? Center(
-              child: FilledButton(
-                onPressed: () {
-                  setState(() => failed = false);
-                  open();
-                },
-                child: const Text('Gagal memuat. Coba lagi'),
-              ),
-            )
-          : controller == null
-          ? const Center(child: CircularProgressIndicator())
-          : WebViewWidget(controller: controller!),
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) async {
+      if (didPop) return;
+      final web = controller;
+      if (web != null && await web.canGoBack()) {
+        await web.goBack();
+      } else {
+        await SystemNavigator.pop();
+      }
+    },
+    child: Scaffold(
+      backgroundColor: const Color(0xfffaf9f6),
+      body: SafeArea(
+        child: failed
+            ? Center(
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() => failed = false);
+                    open();
+                  },
+                  child: const Text('Gagal memuat. Coba lagi'),
+                ),
+              )
+            : controller == null
+            ? const Center(child: CircularProgressIndicator())
+            : WebViewWidget(controller: controller!),
+      ),
     ),
   );
 }

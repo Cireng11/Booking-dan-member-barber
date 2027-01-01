@@ -46,6 +46,7 @@ function App() {
     [msg, tell] = useState(""),
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
+    [recovery, setRecovery] = useState(() => api.isRecoveryUrl?.() || false),
     [now, tick] = useState(Date.now);
   const lock = useRef(false);
   const sequence = useRef(0);
@@ -61,7 +62,14 @@ function App() {
       }
       set(next);
     } catch (e) {
-      if (n === sequence.current) set({ error: e.message });
+      if (n !== sequence.current) return;
+      set((prev) => {
+        if (prev?.members || prev?.shops) {
+          tell(e.message || "Gagal memperbarui data.");
+          return prev;
+        }
+        return { error: e.message };
+      });
     }
   }
   async function logout() {
@@ -72,9 +80,12 @@ function App() {
     if (!role) return;
     refresh();
     const off = api.subscribe(refresh),
+      offRecovery =
+        api.onPasswordRecovery?.(() => setRecovery(true)) || (() => {}),
       timer = setInterval(() => tick(Date.now()), 10000);
     return () => {
       off();
+      offRecovery();
       clearInterval(timer);
     };
   }, []);
@@ -114,17 +125,31 @@ function App() {
         </section>
       </main>
     );
-  if (!db) return <main>{msg || "Memuat…"}</main>;
-  if (!db.members && !db.shops)
+  if (!db)
+    return (
+      <main className="wrap loading-shell" aria-busy="true">
+        <div className="skeleton skeleton-title" />
+        <div className="skeleton skeleton-card" />
+        <div className="skeleton skeleton-row" />
+        <span className="sr-only">Memuat data cabang…</span>
+      </main>
+    );
+  if (recovery || (!db.members && !db.shops))
     return (
       <Login
-        key={String(db.register) + String(db.blocked)}
+        key={String(db.register) + String(db.blocked) + String(recovery)}
         db={db}
         refresh={refresh}
         logout={logout}
+        recovery={recovery}
+        onRecovered={() => setRecovery(false)}
       />
     );
   const me = db.members?.[0];
+  if (role === "member" && !me)
+    return (
+      <Login db={{ login: true, ...db }} refresh={refresh} logout={logout} />
+    );
   function show(title, content) {
     warn("");
     open(title ? { title, content } : null);
@@ -144,9 +169,11 @@ function App() {
       await refresh();
       show();
       tell(result?.message || "");
+      return result || true;
     } catch (e) {
       if (panel) warn(e.message);
       else tell(e.message);
+      return false;
     } finally {
       lock.current = false;
       wait(false);

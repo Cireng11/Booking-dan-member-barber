@@ -56,13 +56,14 @@ export function snapshot(db, role, me) {
       ...db,
       ...catalog,
       accounts: [],
-      members: db.members.map(({ id, name, stamps, voucher }) => ({
+      members: db.members.map(({ id, name, wa, stamps, voucher }) => ({
         id,
         name,
+        wa,
         stamps,
         voucher,
       })),
-      visits: [],
+      visits: db.visits.filter((v) => v.at > Date.now() - day),
     };
   const {
     name,

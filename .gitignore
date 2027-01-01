@@ -1,8 +1,10 @@
 node_modules/
 dist/
+dist-smoke/
 mobile/webapp/
 .env*
 !.env.example
 *.log
 /*.jpg
 /lock-demo.png
+/visual-*.png

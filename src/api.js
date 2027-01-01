@@ -1,4 +1,4 @@
-import { seed, day, normalize } from "./domain";
+import { seed, day, dateKey, normalize } from "./domain";
 import {
   defaults,
   empty,
@@ -8,6 +8,7 @@ import {
   snapshot,
   validSlug,
   ensure,
+  validateSettings,
 } from "../supabase/functions/_shared/access";
 import {
   subscription,
@@ -160,6 +161,14 @@ function mock() {
   }
   return {
     read: () => request(),
+    async listBranches() {
+      return shops()
+        .filter((item) => active(item) && !item.simulateLock)
+        .map((item) => ({
+          slug: item.slug,
+          name: load(item).branch_name || load(item).name,
+        }));
+    },
     write: (a) =>
       navigator.locks
         ? navigator.locks.request(key, () => request(a))
@@ -174,6 +183,20 @@ function mock() {
       const result = request(null, identity);
       localStorage.setItem(session, JSON.stringify(identity));
       return result;
+    },
+    async updatePassword() {
+      throw Error("Tidak tersedia di mode demo.");
+    },
+    isRecoveryUrl() {
+      return false;
+    },
+    onPasswordRecovery() {
+      return () => {};
+    },
+    async loadVisitsByDate(d) {
+      const s = shops().find((x) => x.slug === shop);
+      if (!s) return [];
+      return (load(s).visits || []).filter((v) => dateKey(v.at) === d);
     },
     logout() {
       localStorage.removeItem(session);
@@ -222,11 +245,7 @@ function toShopSubscription(branch) {
     trial: status === "trial",
     until_ms: endsMs,
     subscription_ends_at: branch.subscription_ends_at || null,
-    status: !enabled
-      ? "suspended"
-      : endsMs <= Date.now()
-        ? "expired"
-        : status,
+    status: !enabled ? "suspended" : endsMs <= Date.now() ? "expired" : status,
   };
 }
 
@@ -380,6 +399,7 @@ async function remote() {
         barber: q.barber_name,
         start,
         minutes,
+        here: q.status === "in_progress",
       };
     });
 
@@ -425,7 +445,10 @@ async function remote() {
       ),
       durations: {
         services: Object.fromEntries(
-          (data.services || []).map((s) => [s.name, Number(s.duration_minutes)]),
+          (data.services || []).map((s) => [
+            s.name,
+            Number(s.duration_minutes),
+          ]),
         ),
       },
       members: [memberObj],
@@ -545,18 +568,26 @@ async function remote() {
         .eq("branch_id", branch.id)
         .in("status", ["pending", "confirmed", "in_progress"])
         .order("start_time"),
-      uiRole === "owner"
-        ? client
-            .from("bookings")
-            .select("*")
-            .eq("branch_id", branch.id)
-            .eq("status", "completed")
-            .order("completed_at", { ascending: false })
-            .limit(200)
-        : Promise.resolve({ data: [], error: null }),
+      (() => {
+            const today = dateKey(Date.now());
+            const dayStart = new Date(today + "T00:00:00+07:00").toISOString();
+            const dayEnd = new Date(
+              today + "T23:59:59.999+07:00",
+            ).toISOString();
+            return client
+              .from("bookings")
+              .select("*")
+              .eq("branch_id", branch.id)
+              .eq("status", "completed")
+              .gte("completed_at", dayStart)
+              .lte("completed_at", dayEnd)
+              .order("completed_at", { ascending: false });
+          })(),
       client
         .from("stamp_logs")
-        .select("member_card_id, voucher_code, booking_id, log_type, voucher_used_at, voucher_used_booking_id")
+        .select(
+          "member_card_id, voucher_code, booking_id, log_type, voucher_used_at, voucher_used_booking_id",
+        )
         .eq("branch_id", branch.id),
     ]);
 
@@ -564,6 +595,7 @@ async function remote() {
     if (catalogRes.error) throw Error(catalogRes.error.message);
     if (cardsRes.error) throw Error(cardsRes.error.message);
     if (activeBookingsRes.error) throw Error(activeBookingsRes.error.message);
+    if (completedBookingsRes.error) throw Error(completedBookingsRes.error.message);
 
     const profiles = profilesRes.data || [];
     const catalog = catalogRes.data || [];
@@ -647,9 +679,7 @@ async function remote() {
     const queue = (activeBookingsRes.data || []).map((bk) => {
       const barber = profileById.get(bk.barber_id);
       const svc = bk.service_id ? catalogById.get(bk.service_id) : null;
-      const card = bk.customer_id
-        ? cardByCustomerId.get(bk.customer_id)
-        : null;
+      const card = bk.customer_id ? cardByCustomerId.get(bk.customer_id) : null;
       const cust = bk.customer_id ? profileById.get(bk.customer_id) : null;
       const start = Date.parse(bk.start_time);
       const blocked = Date.parse(bk.blocked_until || bk.end_time);
@@ -661,9 +691,7 @@ async function remote() {
         barber: barber?.full_name || "Kapster",
         barberId: bk.barber_id,
         service:
-          svc?.name ||
-          Array.from(cache.servicesByName.keys())[0] ||
-          "Layanan",
+          svc?.name || Array.from(cache.servicesByName.keys())[0] || "Layanan",
         serviceId: bk.service_id || null,
         price: svc ? Number(svc.price) : 0,
         kind: bk.booking_type === "walk_in" ? "Walk-in" : "Booking",
@@ -675,24 +703,29 @@ async function remote() {
     });
     cache.queueById = new Map(queue.map((q) => [q.id, q]));
 
-    // Load transactions & items for Owner audit / commission display
+    // Today's completed visits power owner audit and cashier daily summary.
     let visits = [];
-    if (uiRole === "owner") {
+    {
       const completed = completedBookingsRes.data || [];
-      const [txRes, txItemsRes] = await Promise.all([
-        client
-          .from("transactions")
-          .select("*")
-          .eq("branch_id", branch.id)
-          .eq("payment_status", "paid")
-          .order("paid_at", { ascending: false })
-          .limit(200),
-        client
-          .from("transaction_items")
-          .select("*")
-          .eq("branch_id", branch.id)
-          .limit(600),
-      ]);
+      const today = dateKey(Date.now());
+      const dayStart = new Date(today + "T00:00:00+07:00").toISOString();
+      const dayEnd = new Date(today + "T23:59:59.999+07:00").toISOString();
+      const txRes = await client
+        .from("transactions")
+        .select("*")
+        .eq("branch_id", branch.id)
+        .eq("payment_status", "paid")
+        .gte("paid_at", dayStart)
+        .lte("paid_at", dayEnd)
+        .order("paid_at", { ascending: false });
+      const txIds = (txRes.data || []).map((t) => t.id);
+      const txItemsRes = uiRole === "owner" && txIds.length
+        ? await client
+            .from("transaction_items")
+            .select("*")
+            .eq("branch_id", branch.id)
+            .in("transaction_id", txIds)
+        : { data: [] };
       const txByBookingId = new Map(
         (txRes.data || [])
           .filter((t) => t.booking_id)
@@ -905,6 +938,13 @@ async function remote() {
 
       if (a.type === "settings") {
         const s = a.settings;
+        validateSettings(
+          {
+            queue: Array.from(cache.queueById.values()),
+            members: Array.from(cache.membersByToken.values()),
+          },
+          s,
+        );
         const { error: brErr } = await client
           .from("branches")
           .update({
@@ -1019,7 +1059,8 @@ async function remote() {
         let extraMsg = "";
         if (
           Array.isArray(s.accounts) &&
-          (s.accounts.length > 0 || (cache.managedCashierEmails || []).length > 0)
+          (s.accounts.length > 0 ||
+            (cache.managedCashierEmails || []).length > 0)
         ) {
           const { data: fnData, error: fnErr } = await client.functions.invoke(
             "manage-cashier",
@@ -1158,21 +1199,46 @@ async function remote() {
         const res = checkRpc(data, error, "Gagal menyelesaikan kunjungan.");
         if (locked(res)) return denied;
 
+        let receipt = null;
+        if (posEnabled) {
+          const { data: transaction, error: transactionError } = await client
+            .from("transactions")
+            .select("id,total_amount,payment_method,paid_at")
+            .eq("booking_id", a.id)
+            .eq("payment_status", "paid")
+            .order("paid_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (!transactionError && transaction) {
+            receipt = {
+              id: transaction.id,
+              total: Number(transaction.total_amount),
+              method:
+                DB_TO_METHOD[transaction.payment_method] ||
+                transaction.payment_method,
+              paidAt: transaction.paid_at,
+            };
+          }
+        }
+
         const st = res.stamp_result;
         if (st && st.success === false) {
           return {
             message: "Kunjungan tersimpan. " + (st.message || "Stamp ditunda."),
+            receipt,
           };
         }
         if (st?.success) {
           return {
             message: `Kunjungan selesai. +1 stamp berhasil! (${st.current_stamps}/${st.stamps_for_free_cut})`,
+            receipt,
           };
         }
         return {
           message: a.free
             ? "Voucher digunakan. Kunjungan selesai."
             : "Kunjungan selesai.",
+          receipt,
         };
       }
 
@@ -1187,6 +1253,14 @@ async function remote() {
       if (admin) return loadAdminState();
       if (role === "member") return loadMemberState();
       return loadStaffState();
+    },
+    async listBranches() {
+      const { data, error } = await client
+        .from("branches")
+        .select("slug,name")
+        .limit(30);
+      if (error) throw Error("Daftar cabang belum tersedia.");
+      return (data || []).filter((item) => item.slug);
     },
     write: (a) => writeAction(a),
 
@@ -1244,6 +1318,120 @@ async function remote() {
         { redirectTo: location.origin + "/login" + location.search },
       );
       if (error) throw Error(error.message);
+    },
+
+    isRecoveryUrl() {
+      return /(?:^|[#&])type=recovery(?:&|$)/.test(location.hash);
+    },
+
+    onPasswordRecovery(cb) {
+      const { data } = client.auth.onAuthStateChange((event) => {
+        if (event === "PASSWORD_RECOVERY") cb();
+      });
+      return () => data.subscription.unsubscribe();
+    },
+
+    async updatePassword(newPassword) {
+      if (!newPassword || newPassword.length < 6) {
+        throw Error("Password baru minimal 6 karakter.");
+      }
+      const { error } = await client.auth.updateUser({ password: newPassword });
+      if (error) throw Error(error.message);
+      if (location.hash.includes("type=recovery")) {
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+    },
+
+    async loadVisitsByDate(d) {
+      const branchId = cache.branch?.id;
+      if (!branchId) return [];
+      const dayStart = new Date(d + "T00:00:00+07:00").toISOString();
+      const dayEnd = new Date(d + "T23:59:59.999+07:00").toISOString();
+      const [bkRes, txRes, profilesRes, catalogRes, cardsRes, slRes] =
+        await Promise.all([
+          client
+            .from("bookings")
+            .select("*")
+            .eq("branch_id", branchId)
+            .eq("status", "completed")
+            .gte("completed_at", dayStart)
+            .lte("completed_at", dayEnd)
+            .order("completed_at", { ascending: false }),
+          client
+            .from("transactions")
+            .select("*")
+            .eq("branch_id", branchId)
+            .eq("payment_status", "paid")
+            .gte("paid_at", dayStart)
+            .lte("paid_at", dayEnd)
+            .order("paid_at", { ascending: false }),
+          client
+            .from("profiles")
+            .select("id, full_name")
+            .eq("branch_id", branchId),
+          client
+            .from("catalog_items")
+            .select("id, name")
+            .eq("branch_id", branchId),
+          client
+            .from("member_cards")
+            .select("customer_id, qr_code_token")
+            .eq("branch_id", branchId),
+          client
+            .from("stamp_logs")
+            .select("booking_id, log_type, voucher_used_booking_id")
+            .eq("branch_id", branchId),
+        ]);
+      if (bkRes.error) throw Error(bkRes.error.message);
+      const profileById = new Map(
+        (profilesRes.data || []).map((p) => [p.id, p]),
+      );
+      const catalogById = new Map(
+        (catalogRes.data || []).map((c) => [c.id, c]),
+      );
+      const cardByCustomerId = new Map(
+        (cardsRes.data || []).map((c) => [c.customer_id, c]),
+      );
+      const earnedIds = new Set();
+      const voucherIds = new Set();
+      for (const sl of slRes.data || []) {
+        if (sl.log_type === "earn" && sl.booking_id)
+          earnedIds.add(sl.booking_id);
+        if (sl.voucher_used_booking_id)
+          voucherIds.add(sl.voucher_used_booking_id);
+      }
+      const txByBookingId = new Map(
+        (txRes.data || [])
+          .filter((t) => t.booking_id)
+          .map((t) => [t.booking_id, t]),
+      );
+      return (bkRes.data || []).map((bk) => {
+        const barber = profileById.get(bk.barber_id);
+        const svc = bk.service_id ? catalogById.get(bk.service_id) : null;
+        const cust = bk.customer_id ? profileById.get(bk.customer_id) : null;
+        const card = bk.customer_id
+          ? cardByCustomerId.get(bk.customer_id)
+          : null;
+        const tx = txByBookingId.get(bk.id);
+        return {
+          id: bk.id,
+          member: card?.qr_code_token || null,
+          name: cust?.full_name || bk.customer_name_snapshot || "Tamu",
+          barber: barber?.full_name || "Kapster",
+          service: svc?.name || "Layanan",
+          at: Date.parse(bk.completed_at || bk.updated_at),
+          note: bk.haircut_notes || "",
+          stamp: earnedIds.has(bk.id),
+          free: voucherIds.has(bk.id),
+          ...(tx
+            ? {
+                method: DB_TO_METHOD[tx.payment_method] || tx.payment_method,
+                total: Number(tx.total_amount),
+                commission: Number(tx.barber_commission),
+              }
+            : {}),
+        };
+      });
     },
 
     // Compatibility stubs for mock-only OTP flow

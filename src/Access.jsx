@@ -6,18 +6,41 @@ import { subscription } from "../supabase/functions/_shared/shop";
 import { Address } from "./Settings";
 import { validSlug } from "../supabase/functions/_shared/access";
 
-export function Login({ db, refresh, logout }) {
+export function Login({ db, refresh, logout, recovery, onRecovered }) {
   const member = role === "member";
   const [name, N] = useState(""),
     [value, V] = useState(db.phone || ""),
     [pin, PIN] = useState(""),
     [password, P] = useState(""),
+    [newPassword, NP] = useState(""),
+    [confirmPassword, CP] = useState(""),
     [sent, S] = useState(false),
     [code, C] = useState(""),
     [info, I] = useState(""),
     [error, E] = useState(""),
     [busy, B] = useState(false),
-    [signup, A] = useState(true);
+    [signup, A] = useState(false);
+
+  async function submitRecovery(e) {
+    e.preventDefault();
+    B(true);
+    E("");
+    I("");
+    try {
+      if (newPassword.length < 6)
+        throw Error("Password baru minimal 6 karakter.");
+      if (newPassword !== confirmPassword)
+        throw Error("Konfirmasi password tidak cocok.");
+      await api.updatePassword(newPassword);
+      I("Password berhasil diperbarui. Mengarahkan ke dashboard…");
+      onRecovered?.();
+      await refresh();
+    } catch (err) {
+      E(err.message);
+    } finally {
+      B(false);
+    }
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -36,7 +59,12 @@ export function Login({ db, refresh, logout }) {
         if (member) {
           if (!/^\d{4,6}$/.test(pin.trim()))
             throw Error("PIN harus terdiri dari 4 sampai 6 digit angka.");
-          await api.memberAuth({ phone: account, name, pin: pin.trim(), signup });
+          await api.memberAuth({
+            phone: account,
+            name,
+            pin: pin.trim(),
+            signup,
+          });
         } else {
           await api.staffSignIn(account, password);
         }
@@ -86,18 +114,20 @@ export function Login({ db, refresh, logout }) {
     }
   }
 
-  const heading = {
-    member: signup ? "Daftar Member" : "Masuk Member",
-    login: "Masuk Staf",
-    owner: "Masuk Staf",
-    kasir: "Masuk Staf",
-    super_admin: "Administrator",
-  }[role];
+  const heading = recovery
+    ? "Password Baru"
+    : {
+        member: signup ? "Daftar Member" : "Masuk Member",
+        login: "Masuk Staf",
+        owner: "Masuk Staf",
+        kasir: "Masuk Staf",
+        super_admin: "Administrator",
+      }[role];
 
   return (
     <main className="wrap gate">
       <section className="booking">
-        <img src="/chair.png" alt="" />
+        <img src="/chair-lux.png" alt="" />
         <div>
           <Brand {...db} />
           <h2>{heading}</h2>
@@ -109,7 +139,39 @@ export function Login({ db, refresh, logout }) {
         </div>
       </section>
       <section className="sheet">
-        {db.error ? (
+        {recovery ? (
+          <form onSubmit={submitRecovery}>
+            <label>
+              Password baru
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={6}
+                required
+                placeholder="Minimal 6 karakter"
+                value={newPassword}
+                onChange={(e) => NP(e.target.value)}
+              />
+            </label>
+            <label>
+              Konfirmasi password baru
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={6}
+                required
+                placeholder="Ulangi password baru"
+                value={confirmPassword}
+                onChange={(e) => CP(e.target.value)}
+              />
+            </label>
+            {info && <p role="status">{info}</p>}
+            {error && <p role="alert">{error}</p>}
+            <button className="primary" disabled={busy}>
+              Simpan Password Baru
+            </button>
+          </form>
+        ) : db.error ? (
           <>
             <h2>{db.error}</h2>
             <p>Periksa akun dan kode cabang.</p>
@@ -156,7 +218,9 @@ export function Login({ db, refresh, logout }) {
                   required
                   placeholder="••••••"
                   value={pin}
-                  onChange={(e) => PIN(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(e) =>
+                    PIN(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
                 />
               </label>
             )}

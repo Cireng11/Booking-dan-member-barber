@@ -1,7 +1,10 @@
 import { chromium } from "playwright";
-import { preview } from "vite";
+import { build, preview } from "vite";
 import assert from "node:assert/strict";
+process.env.VITE_DATA_SOURCE = "mock";
+await build({ build: { outDir: "dist-smoke" }, logLevel: "silent" });
 const server = await preview({
+  build: { outDir: "dist-smoke" },
   preview: { host: "127.0.0.1", port: 5288, strictPort: true },
 });
 const b = await chromium.launch({ channel: "chrome" });
@@ -22,7 +25,13 @@ try {
     await p.locator("form,header,.gate,.lockscreen").first().waitFor();
   };
   const login = async (value, member = false) => {
-    if (member) await btn("Sudah jadi member? Masuk");
+    if (
+      member &&
+      (await p
+        .getByRole("button", { name: "Sudah jadi member? Masuk" })
+        .count())
+    )
+      await btn("Sudah jadi member? Masuk");
     await p.locator("input").first().fill(value);
     await btn("Kirim Kode");
     await p.getByLabel("Kode verifikasi").fill("123456");
@@ -36,6 +45,9 @@ try {
     await p.waitForURL(base + path);
   };
   await login("081200000010", true);
+  await btn("Ganti cabang");
+  await dialog.locator(".branch-option").first().waitFor();
+  await btn("Tutup");
   for (const width of [1280, 768, 390, 320]) {
     await p.setViewportSize({ width, height: 844 });
     await p.getByText("Halo, Raka!").waitFor();
@@ -53,6 +65,11 @@ try {
   await dialog.locator(".slots button:enabled").first().click();
   await btn("Konfirmasi Booking");
   await p.getByText("Jadwal Cukur").waitFor();
+  await btn("Lihat tiket");
+  await dialog
+    .getByText("Tunjukkan tiket ini kepada kasir saat tiba.")
+    .waitFor();
+  await btn("Tutup");
   await go("kasir");
   await p.waitForURL(base + "login");
   await login("kasir@demo.test");
@@ -63,6 +80,8 @@ try {
   await btn("Selesai (+1 Stamp)", row("Raka"));
   await dialog.locator("input").fill("Low taper");
   await btn("Konfirmasi Selesai (+1 Stamp)");
+  await p.waitForFunction(() => /Selesai hari ini\s+5/.test(document.querySelector(".cashier-summary")?.innerText || ""));
+  assert.match(await p.locator(".cashier-summary").innerText(), /Stamp keluar\s+4/);
   await go("");
   await p.getByText("Low taper", { exact: true }).waitFor();
   assert.equal(await p.locator(".earned").count(), 8);
@@ -82,6 +101,9 @@ try {
   await dialog.getByText(/Pomade/).click();
   await btn("QRIS");
   await btn("Simpan Transaksi (+1 Stamp)");
+  await dialog.getByText("Bukti Transaksi").waitFor();
+  await dialog.getByText("Rp140.000").waitFor();
+  await btn("Tutup");
   await switchStaff("owner");
   await p.getByText("Rp190.000", { exact: true }).waitFor();
   await go("");
@@ -94,13 +116,14 @@ try {
   await btn("Lock Walk-in", dialog);
   await row("Tamu").first().waitFor();
   await btn("Tautkan member", row("Tamu"));
-  await dialog.locator("input").fill("PG-1024");
+  await dialog.locator("input").fill("081200000010");
   await dialog.getByText(/Tautkan ke/).click();
   await btn("Selesai & Bayar", row("Raka"));
   await btn("Simpan Transaksi (+1 Stamp)");
   await p.getByText(/jeda 7 hari/).waitFor();
   await go("");
   await btn("Keluar");
+  await btn("Daftar member baru");
   await p.locator("input").first().fill("Nara");
   await p.locator("input").last().fill("081200000099");
   await btn("Kirim Kode");
@@ -152,7 +175,7 @@ try {
   await p.getByText("Antrean Kasir").waitFor();
   await go("");
   await btn("Booking Sekarang");
-  await btn("Joko");
+  await dialog.locator(".station").filter({ hasText: "Joko" }).click();
   assert.equal(
     await dialog.locator("select").first().locator("option").count(),
     2,
@@ -172,7 +195,7 @@ try {
   await admin.getByLabel("Simulasi layar terkunci").click();
   await p.getByText(/Masa aktif sistem/).waitFor();
   assert(await admin.getByLabel("Simulasi layar terkunci").isChecked());
-  await p.screenshot({ path: "lock-demo.png",animations:"disabled" });
+  await p.screenshot({ path: "lock-demo.png", animations: "disabled" });
   await admin.getByLabel("Simulasi layar terkunci").click();
   await p.getByText("Halo, Nara!").waitFor();
   await btn("Kunci Akses", admin);

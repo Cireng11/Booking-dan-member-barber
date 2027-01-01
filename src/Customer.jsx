@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { api } from "./api";
 import {
   Scissors,
   Gift,
@@ -33,8 +34,8 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
         0,
         1 +
           Math.floor(
-            ((new Date(date + "T" + db.closes) -
-              new Date(date + "T" + db.opens)) /
+            ((new Date(date + "T" + db.closes + "+07:00") -
+              new Date(date + "T" + db.opens + "+07:00")) /
               60000 -
               duration) /
               db.minutes,
@@ -47,13 +48,29 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
   if (!staff.length || !Object.keys(services).length)
     return <p>Kapster atau layanan belum tersedia. Hubungi cabang.</p>;
   if (walk) slots.unshift(instant);
+  const stationState = (person) => {
+    if (person === barber && slot) return "Dipilih";
+    const busy = db.queue.some(
+      (q) =>
+        q.barber === person &&
+        q.here &&
+        now >= q.start &&
+        now < q.start + (q.minutes || db.minutes) * 60000,
+    );
+    return busy ? "Sedang melayani" : "Tersedia";
+  };
   return (
     <>
       <label>1. Pilih kapster</label>
-      <div className="choices">
+      <div
+        className="stations"
+        role="group"
+        aria-label="Pilih kursi dan kapster"
+      >
         {staff.map((b) => (
           <button
             key={b}
+            className="station"
             aria-pressed={barber === b}
             onClick={() => {
               B(b);
@@ -64,7 +81,15 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
               );
             }}
           >
-            {b}
+            <span className="station-scene">
+              <span className="station-mirror" />
+              <span className="station-floor" />
+              <img src="/chair-lux.png" alt="" />
+            </span>
+            <span className="station-caption">
+              <b>{b}</b>
+              <small>{stationState(b)}</small>
+            </span>
           </button>
         ))}
       </div>
@@ -153,6 +178,121 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
     </>
   );
 }
+function BranchPicker() {
+  const [branches, setBranches] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api
+      .listBranches()
+      .then((rows) => {
+        if (active) setBranches(rows);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const open = (slug) => location.assign("/?shop=" + encodeURIComponent(slug));
+  return (
+    <>
+      <p>Pilih lokasi Pangkas yang ingin dikunjungi.</p>
+      {branches.length > 0 && (
+        <div className="branch-list">
+          {branches.map((branch) => (
+            <button
+              className="branch-option"
+              key={branch.slug}
+              onClick={() => open(branch.slug)}
+            >
+              <strong>{branch.name}</strong>
+              <small>{branch.slug}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <small>{error} Masukkan kode cabang di bawah.</small>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          open(
+            new FormData(e.currentTarget)
+              .get("branch")
+              ?.toString()
+              .trim()
+              .toLowerCase(),
+          );
+        }}
+      >
+        <label>
+          Kode cabang
+          <input
+            name="branch"
+            required
+            pattern="[a-z0-9-]+"
+            defaultValue={
+              new URLSearchParams(location.search).get("shop") || "utama"
+            }
+          />
+        </label>
+        <button className="primary">Buka cabang</button>
+      </form>
+    </>
+  );
+}
+function TiltCard({ children, className }) {
+  const bounds = useRef(null);
+  const frame = useRef(0);
+  const pointer = useRef(null);
+  return (
+    <section
+      className={className + " tilt-card"}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "touch")
+          bounds.current = e.currentTarget.getBoundingClientRect();
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType === "touch") return;
+        pointer.current = {
+          x: e.clientX,
+          y: e.clientY,
+          element: e.currentTarget,
+        };
+        if (frame.current) return;
+        frame.current = requestAnimationFrame(() => {
+          frame.current = 0;
+          const rect = bounds.current,
+            current = pointer.current;
+          if (!rect || !current) return;
+          const x = Math.max(
+            0,
+            Math.min(1, (current.x - rect.left) / rect.width),
+          );
+          const y = Math.max(
+            0,
+            Math.min(1, (current.y - rect.top) / rect.height),
+          );
+          current.element.style.setProperty("--tilt-x", (y - 0.5) * -8 + "deg");
+          current.element.style.setProperty("--tilt-y", (x - 0.5) * 8 + "deg");
+          current.element.style.setProperty("--glint-x", x * 100 + "%");
+          current.element.style.setProperty("--glint-y", y * 100 + "%");
+        });
+      }}
+      onPointerLeave={(e) => {
+        cancelAnimationFrame(frame.current);
+        frame.current = 0;
+        bounds.current = null;
+        pointer.current = null;
+        e.currentTarget.style.setProperty("--tilt-x", "0deg");
+        e.currentTarget.style.setProperty("--tilt-y", "0deg");
+      }}
+    >
+      {children}
+    </section>
+  );
+}
 export default function Customer({ db, me, show, run }) {
   const [all, expand] = useState(false);
   const visits = db.visits.filter((v) => v.member === me.id);
@@ -169,16 +309,93 @@ export default function Customer({ db, me, show, run }) {
       </div>
     ));
   }
+  function branchPicker() {
+    show("Pilih Cabang", () => <BranchPicker />);
+  }
+  function ticket(booking) {
+    show("Tiket Booking", () => (
+      <div className="ticket">
+        <strong>
+          <Scissors /> Reservasi Pangkas
+        </strong>
+        <h3>{booking.service}</h3>
+        <p>
+          {fmt(booking.start)} · {time(booking.start)} WIB
+          <br />
+          Kapster {booking.barber}
+        </p>
+        <div className="ticket-qr">
+          <QRCodeSVG
+            value={JSON.stringify({ type: "booking", id: booking.id })}
+            size={184}
+            marginSize={2}
+          />
+        </div>
+        <small>Tunjukkan tiket ini kepada kasir saat tiba.</small>
+        {!booking.here && (
+          <div className="ticket-actions">
+            <button
+              className="dark"
+              onClick={() =>
+                show("Jadwalkan Ulang", () => (
+                  <>
+                    <p>Batalkan jadwal ini, lalu pilih slot baru.</p>
+                    <button
+                      className="primary"
+                      onClick={() => run({ type: "cancel", id: booking.id })}
+                    >
+                      Batalkan jadwal
+                    </button>
+                  </>
+                ))
+              }
+            >
+              Jadwalkan Ulang
+            </button>
+            <button
+              className="link"
+              onClick={() =>
+                show("Batalkan Booking?", () => (
+                  <>
+                    <p>Yakin ingin membatalkan jadwal?</p>
+                    <button
+                      className="primary"
+                      onClick={() => run({ type: "cancel", id: booking.id })}
+                    >
+                      Ya, Batalkan
+                    </button>
+                  </>
+                ))
+              }
+            >
+              Batalkan
+            </button>
+          </div>
+        )}
+      </div>
+    ));
+  }
   return (
     <>
+      <div className="branch-bar">
+        <span>{db.branch_name || db.name || "Pangkas"}</span>
+        <button className="link" onClick={branchPicker}>
+          Ganti cabang
+        </button>
+      </div>
       <div className="cards">
-        <section className="member">
+        <TiltCard className="member">
           <div className="between">
             <strong>
               <Crown />
               Kartu Member
             </strong>
             <span className="id">{me.id}</span>
+          </div>
+          <div className="member-chip" aria-hidden="true">
+            <span />
+            <span />
+            <span />
           </div>
           <div className="progress">
             <b>{n}</b> / {db.points} Stamp
@@ -220,9 +437,9 @@ export default function Customer({ db, me, show, run }) {
               Klaim Voucher Gratis
             </button>
           )}
-        </section>
+        </TiltCard>
         <section className="booking">
-          <img src="/chair.png" alt="" />
+          <img src="/chair-lux.png" alt="" />
           <div>
             <CalendarPlus />
             <h2>{next ? "Jadwal Cukur" : "Booking Cukur"}</h2>
@@ -233,30 +450,8 @@ export default function Customer({ db, me, show, run }) {
                   <br />
                   {next.service} · {next.barber}
                 </p>
-                <button
-                  className="primary"
-                  onClick={() =>
-                    show("Jadwal Cukur", () => (
-                      <>
-                        <h3>
-                          {next.service} · {next.barber}
-                        </h3>
-                        {fmt(next.start)} · {time(next.start)}
-                        {next.here ? (
-                          <p>Sudah hadir</p>
-                        ) : (
-                          <button
-                            className="dark"
-                            onClick={() => run({ type: "cancel", id: next.id })}
-                          >
-                            Batalkan booking
-                          </button>
-                        )}
-                      </>
-                    ))
-                  }
-                >
-                  Detail <ChevronRight />
+                <button className="primary" onClick={() => ticket(next)}>
+                  Lihat tiket <ChevronRight />
                 </button>
               </>
             ) : (
