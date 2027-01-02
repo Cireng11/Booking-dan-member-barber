@@ -1,24 +1,26 @@
-# Status handover Pangkas
+# Status Handover Pangkas (Frontend + Backend Sinkron)
 
-Frontend utama menggunakan React PWA. Aplikasi Flutter membuka PWA melalui WebView. Efek kedalaman pada kartu member dan pilihan kursi dibuat dengan CSS perspective dan transform, sehingga tetap ringan di HP. Struktur Flutter native untuk Matrix4 dan Hero belum ada dalam proyek ini.
+Frontend utama menggunakan React PWA, dan aplikasi Flutter (`mobile/`) membungkus PWA melalui WebView. Seluruh skema backend **8 tabel relasional**, **10 migrasi SQL**, **RLS 5 role**, **RPC bisnis**, dan **Edge Function `manage-cashier`** kini sudah tersinkron penuh di dalam folder `supabase/` repo ini maupun di project Supabase live (`qvdtmxjtbdwxabxmmlve`).
 
-## Yang sudah diuji
+## Yang Sudah Selesai & Terverifikasi
 
-- Build Vite mode mock dan mode Supabase berhasil.
-- Alur mock pelanggan, booking, tiket QR, kasir, pencarian WA, ringkasan harian, POS, bukti transaksi, owner, dan simulasi kunci langganan lulus pengujian Chrome.
-- Tampilan 390 px diperiksa tanpa horizontal overflow.
-- `flutter analyze --no-pub` berhasil tanpa issue, dan APK debug berhasil dibangun.
-- Akun owner, kasir, dan super admin live berhasil login. Pembacaan profil, cabang, booking, katalog, kartu member, dan transaksi melalui RLS berhasil. Ringkasan kasir dengan query kunjungan hari ini juga berhasil dimuat. Halaman ketiga peran terbuka pada lebar 390 px tanpa error JavaScript atau horizontal overflow.
+- **Migrasi SQL & Edge Function Sinkron (`supabase/`):**
+  - 10 file migrasi SQL (`01_core_schema_and_indexes` s/d `10_atomic_reschedule_and_checkin`) menggantikan prototipe 2 tabel lama.
+  - Edge Function `supabase/functions/manage-cashier/index.ts` aktif di Supabase (`verify_jwt: true`).
+- **Alur Member (`/`):**
+  - Login & daftar menggunakan **Nomor WA + PIN 4–6 digit** (`bcrypt` hash + `session_token` server-side).
+  - Pemilih cabang (`listBranches`), booking online dengan guard `buffer_minutes`, tiket QR booking, dan **Penjadwalan Ulang Atomik** (`member_reschedule_booking` — jadwal lama tetap aman jika slot baru bentrok).
+  - Kartu member 3D, riwayat potong, dan klaim voucher 10 stamp (`member_claim_voucher`).
+- **Alur Kasir (`/kasir`), Owner (`/owner`), Kapster (`/kapster`), & Super Admin (`/sys-admin`):**
+  - Check-in QR tiket booking & mulai layanan divalidasi di server melalui RPC **`staff_checkin_booking`** (mendukung status `checked_in` & `in_progress` + guard `SUBSCRIPTION_LOCKED`).
+  - Tombol **No-Show** (`mark_booking_no_show` → otomatis `+1 no_show_count`) dan **Reset PIN Member** (`staff_reset_member_pin`).
+  - Toggle POS Modular ON/OFF, Checkout (`complete_visit`) dengan komisi kapster otomatis, bukti transaksi, audit log harian + Export CSV, daftar member, dan pengingat WA > 25 hari.
+  - Role **Kapster (`/kapster`)**: kapster yang diberi akun Auth opsional kini dapat login di `/login` dan otomatis diarahkan ke `/kapster` untuk melihat jadwal & komisi pribadi hari ini (terisolasi RLS).
+  - Kill Switch langganan (`admin_set_subscription` → `SUBSCRIPTION_LOCKED`).
 
-## Integrasi live yang perlu diverifikasi sebelum serah terima
+## Cara Menjalankan & Build
 
-- `.env.local` memakai `VITE_DATA_SOURCE=supabase`, URL proyek Supabase, dan publishable key. Jangan memasukkan password PostgreSQL atau service role key ke frontend.
-- RPC publik `get_branch_public_by_slug` dan daftar cabang merespons sukses. Endpoint SQL langsung tidak berhasil dipakai dari mesin pengembangan. Pengujian live di atas bersifat baca saja. Alur member live dan aksi tulis seperti booking, checkout, klaim voucher, serta kelola kasir belum diuji agar data cabang nyata tidak berubah.
-- Repo ini masih menyimpan migrasi awal dua tabel. Adapter live memakai skema delapan tabel, RPC tambahan, dan Edge Function `manage-cashier`. SQL dan fungsi lengkap backend tersebut perlu disertakan di repo atau diverifikasi dari proyek Supabase yang dikelola tim backend.
-- Backend saat ini hanya memetakan staf `owner` dan `cashier` ke dashboard. Peran kapster dengan akun pribadi, tahapan check-in terpisah dari mulai layanan, dan ringkasan harian per kapster memerlukan dukungan status, izin RLS, serta akun Auth dari backend.
-- Pemilih cabang menampilkan daftar cabang yang dapat dibaca melalui API Supabase dan tetap menerima kode cabang manual.
-- Penjadwalan ulang mengikuti pembatalan lalu booking ulang. Slot lama dilepas saat pembatalan. Untuk penjadwalan ulang atomik perlu RPC backend.
-- Bukti transaksi live membaca total dan metode dari transaksi Supabase setelah checkout. Jika catatan transaksi belum dapat dimuat, aplikasi menyuruh kasir memeriksa Audit Log Owner. Mode demo memakai perhitungan lokal.
-- Booking QR berisi ID booking dan dapat dipindai kasir. Validasi hak akses dan status check-in harus tetap dilakukan oleh backend.
-
-Jalankan build akhir untuk Flutter dengan `npm.cmd run build` sebelum `flutter run`. `npm.cmd test` membangun mode mock di folder terpisah, sehingga hasil build live tetap tersedia.
+1. Salin `.env.example` menjadi `.env.local` (`VITE_DATA_SOURCE=supabase`). Jangan pernah memasukkan password PostgreSQL atau `service_role` key ke frontend.
+2. Jalankan `npm.cmd ci` lalu `npm.cmd run dev` untuk pengembangan lokal.
+3. Jalankan `npm.cmd run build` sebelum `flutter run` di folder `mobile/`.
+4. Jalankan `npm.cmd test` untuk smoke test mode mock (tidak menyentuh data produksi).

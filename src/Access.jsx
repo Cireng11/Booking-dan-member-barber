@@ -139,6 +139,7 @@ export function Login({ db, refresh, logout, recovery, onRecovered }) {
         login: "Masuk Staf",
         owner: "Masuk Staf",
         kasir: "Masuk Staf",
+        barber: "Masuk Staf",
         super_admin: "Administrator",
       }[role];
 

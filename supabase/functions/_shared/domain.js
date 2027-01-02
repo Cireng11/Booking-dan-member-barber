@@ -183,6 +183,23 @@ export function update(db, a, now = Date.now()) {
       check(q && !q.here);
       db.queue = db.queue.filter((x) => x !== q);
       break;
+    case "reschedule": {
+      check(q && !q.here);
+      check(staff.includes(a.barber) && Object.hasOwn(services, a.service));
+      const nextDur = db.durations?.services?.[a.service] ?? db.minutes;
+      const otherDb = { ...db, queue: db.queue.filter((x) => x !== q) };
+      check(
+        available(otherDb, a.barber, a.start, now, nextDur),
+        "Slot baru sudah terisi atau lewat. Jadwal lama tetap aman.",
+      );
+      q.barber = a.barber;
+      q.service = a.service;
+      q.start = a.start;
+      q.minutes = nextDur;
+      q.price = services[a.service];
+      msg = "Jadwal booking berhasil diubah.";
+      break;
+    }
     case "finish": {
       check(q?.here && db.is_pos_enabled === a.pos && q.member === a.member);
       const paid = db.is_pos_enabled;

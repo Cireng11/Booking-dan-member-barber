@@ -9,7 +9,7 @@ import { LockKeyhole } from "lucide-react";
 import { fmt } from "./domain";
 import { Brand } from "./Brand";
 import Customer from "./Customer";
-import { Cashier, Owner } from "./Team";
+import { Cashier, Owner, Barber } from "./Team";
 import "@fontsource-variable/plus-jakarta-sans/index.css";
 import "@fontsource/barlow-condensed/latin-800.css";
 import "@fontsource/barlow-condensed/latin-800-italic.css";
@@ -184,6 +184,7 @@ function App() {
     member: Customer,
     owner: Owner,
     kasir: Cashier,
+    barber: Barber,
     super_admin: Admin,
   }[role];
   return (
@@ -202,6 +203,7 @@ function App() {
                 {
                   owner: "Dashboard Owner",
                   kasir: "Antrean Kasir",
+                  barber: "Jadwal Kapster",
                   super_admin: "Admin platform",
                 }[role]
               ) : (

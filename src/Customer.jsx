@@ -17,16 +17,28 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { money, day, fmt, dateKey, time, available } from "./domain";
-export function Booking({ db, me, run, now, walk = false, linked = false }) {
+export function Booking({
+  db,
+  me,
+  run,
+  now,
+  walk = false,
+  linked = false,
+  rescheduleId = null,
+}) {
   const { staff, services } = db;
+  const checkDb = rescheduleId
+    ? { ...db, queue: db.queue.filter((q) => q.id !== rescheduleId) }
+    : db;
   const [instant] = useState(now);
-  const initial = walk && staff.find((b) => available(db, b, instant, instant));
+  const initial = walk && staff.find((b) => available(checkDb, b, instant, instant));
   const [barber, B] = useState(initial || staff[0]),
     [service, S] = useState(Object.keys(services)[0]),
     [date, D] = useState(dateKey(now)),
     [slot, T] = useState(initial ? instant : null),
     [name, N] = useState("");
   const duration = db.durations?.services?.[service] ?? db.minutes;
+  const buffer = db.buffer_minutes ?? 0;
   let dates = Array.from({ length: 7 }, (_, i) => now + i * day);
   let slots = Array.from(
     {
@@ -50,8 +62,11 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
   if (walk) slots.unshift(instant);
   const stationState = (person) => {
     const at = slot || now;
-    const booking = db.queue.find((q) =>
-      q.barber === person && at < q.start + (q.minutes || db.minutes) * 60000 && q.start < at + duration * 60000,
+    const booking = checkDb.queue.find(
+      (q) =>
+        q.barber === person &&
+        at < q.start + (q.minutes || db.minutes) * 60000 &&
+        q.start < at + (duration + buffer) * 60000,
     );
     if (booking) return booking.here ? "Sedang dipangkas" : "Sudah dipesan";
     return person === barber && slot ? "Kursi kamu · siap" : "Kursi siap";
@@ -72,7 +87,7 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
             onClick={() => {
               B(b);
               T(
-                walk && available(db, b, instant, instant, duration)
+                walk && available(checkDb, b, instant, instant, duration)
                   ? instant
                   : null,
               );
@@ -81,7 +96,7 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
             <span className="station-scene">
               <span className="station-mirror" />
               <span className="station-floor" />
-              {stationState(b) === "Kursi kamu" && <span className="seat-spotlight" />}
+              {stationState(b).startsWith("Kursi kamu") && <span className="seat-spotlight" />}
               {(stationState(b).startsWith("Sedang") || stationState(b) === "Sudah dipesan") && <span className="seat-occupied"><i /><b>✂</b></span>}
               {stationState(b).startsWith("Kursi kamu") && <span className="seat-avatar"><i /></span>}
               <img src="/chair-lux.png" alt="" />
@@ -133,12 +148,12 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
         {slots.map((t, i) => (
           <button
             key={i}
-            disabled={!available(db, barber, t, walk ? instant : now, duration)}
+            disabled={!available(checkDb, barber, t, walk ? instant : now, duration)}
             aria-pressed={slot === t}
             onClick={() => T(t)}
           >
             {walk && !i ? "Kini" : time(t)}
-            {!walk && <small>{staff.filter((person) => available(db, person, t, now, duration)).length} kursi kosong</small>}
+            {!walk && <small>{staff.filter((person) => available(checkDb, person, t, now, duration)).length} kursi kosong</small>}
           </button>
         ))}
       </div>
@@ -159,22 +174,34 @@ export function Booking({ db, me, run, now, walk = false, linked = false }) {
       <button
         className="primary"
         disabled={
-          !slot || !available(db, barber, slot, walk ? instant : now, duration)
+          !slot || !available(checkDb, barber, slot, walk ? instant : now, duration)
         }
         onClick={() =>
-          run({
-            type: "add",
-            kind: walk ? "Walk-in" : "Booking",
-            id: crypto.randomUUID(),
-            member: walk && !linked ? null : me.id,
-            name,
-            start: slot,
-            barber,
-            service,
-          })
+          rescheduleId
+            ? run({
+                type: "reschedule",
+                id: rescheduleId,
+                start: slot,
+                barber,
+                service,
+              })
+            : run({
+                type: "add",
+                kind: walk ? "Walk-in" : "Booking",
+                id: crypto.randomUUID(),
+                member: walk && !linked ? null : me.id,
+                name,
+                start: slot,
+                barber,
+                service,
+              })
         }
       >
-        {walk ? "Lock Walk-in" : "Konfirmasi Booking"}
+        {rescheduleId
+          ? "Simpan Jadwal Baru"
+          : walk
+            ? "Lock Walk-in"
+            : "Konfirmasi Booking"}
       </button>
     </>
   );
@@ -338,16 +365,8 @@ export default function Customer({ db, me, show, run }) {
             <button
               className="dark"
               onClick={() =>
-                show("Jadwalkan Ulang", () => (
-                  <>
-                    <p>Batalkan jadwal ini, lalu pilih slot baru.</p>
-                    <button
-                      className="primary"
-                      onClick={() => run({ type: "cancel", id: booking.id })}
-                    >
-                      Batalkan jadwal
-                    </button>
-                  </>
+                show("Jadwalkan Ulang", (ctx) => (
+                  <Booking {...ctx} rescheduleId={booking.id} />
                 ))
               }
             >

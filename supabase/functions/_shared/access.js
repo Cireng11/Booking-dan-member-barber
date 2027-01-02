@@ -110,8 +110,8 @@ export function perform(db, role, user, a, owner) {
   if (role === "member") {
     if (a.type === "register") ensure(!me && normalize(a.wa) === user.phone);
     else {
-      ensure(me && ["claim", "cancel", "add"].includes(a.type));
-      if (a.type === "cancel")
+      ensure(me && ["claim", "cancel", "add", "reschedule"].includes(a.type));
+      if (a.type === "cancel" || a.type === "reschedule")
         ensure(db.queue.some((q) => q.id === a.id && q.member === me.id));
       a.member = me.id;
     }

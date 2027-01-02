@@ -707,3 +707,89 @@ export function Owner({ db, run, now, show }) {
     </>
   );
 }
+
+export function Barber({ db, run, now }) {
+  const today = dateKey(now);
+  const todayVisits = db.visits.filter((v) => dateKey(v.at) === today);
+  const totalCommission = todayVisits.reduce(
+    (sum, v) => sum + (v.commission || 0),
+    0,
+  );
+  return (
+    <>
+      <div className="metrics">
+        <section>
+          <small>Antrean saya</small>
+          <h3>{db.queue.length}</h3>
+        </section>
+        <section>
+          <small>Selesai hari ini</small>
+          <h3>{todayVisits.length}</h3>
+        </section>
+        {db.is_pos_enabled && (
+          <section>
+            <small>Komisi hari ini</small>
+            <h3>{money(totalCommission)}</h3>
+          </section>
+        )}
+      </div>
+      <h2>Jadwal & Antrean Saya</h2>
+      <section className="list">
+        {!db.queue.length && <p>Belum ada antrean untuk Anda saat ini.</p>}
+        {[...db.queue]
+          .sort((a, b) => a.start - b.start)
+          .map((q) => (
+            <div key={q.id} className="row">
+              <div>
+                <strong>
+                  {dateKey(now) !== dateKey(q.start) && fmt(q.start)}{" "}
+                  {time(q.start)}{" "}
+                  <em className={q.kind === "Booking" ? "book" : ""}>
+                    {q.kind}
+                  </em>
+                </strong>
+                <h3>{q.name}</h3>
+                <small>
+                  {q.service} ·{" "}
+                  {q.started
+                    ? "Sedang dipangkas"
+                    : q.here
+                      ? "Sudah check-in"
+                      : "Menunggu"}
+                </small>
+              </div>
+              <div className="actions">
+                {!q.started && (
+                  <button
+                    className="primary"
+                    onClick={() => run({ type: "present", id: q.id })}
+                  >
+                    <Check /> {q.here ? "Mulai Pangkas" : "Hadir & Mulai"}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+      </section>
+      <h2>Riwayat Hari Ini ({todayVisits.length})</h2>
+      <section className="list">
+        {!todayVisits.length && <p>Belum ada layanan selesai hari ini.</p>}
+        {todayVisits.map((v) => (
+          <div className="row" key={v.id}>
+            <div>
+              <strong>
+                {time(v.at)} · {v.name || "Tamu"}
+              </strong>
+              <small>
+                {v.service} {v.note ? "· " + v.note : ""}
+              </small>
+            </div>
+            {db.is_pos_enabled && v.commission != null && (
+              <strong>{money(v.commission)}</strong>
+            )}
+          </div>
+        ))}
+      </section>
+    </>
+  );
+}

@@ -22,16 +22,18 @@ const routes = {
   "/login": "login",
   "/owner": "owner",
   "/kasir": "kasir",
+  "/kapster": "barber",
   "/sys-admin": "super_admin",
 };
 export const role = routes[location.pathname.replace(/\/$/, "") || "/"];
-const staffPage = ["login", "owner", "kasir"].includes(role);
+const staffPage = ["login", "owner", "kasir", "barber"].includes(role);
 
 export function destination(db) {
   if (!staffPage || locked(db)) return;
   const target = db.login ? "login" : db.staffRole;
-  if (["login", "kasir", "owner"].includes(target) && target !== role)
-    return "/" + target + location.search;
+  const routePath = target === "barber" ? "kapster" : target;
+  if (["login", "kasir", "owner", "barber"].includes(target) && target !== role)
+    return "/" + routePath + location.search;
 }
 
 export const shop = new URLSearchParams(location.search).get("shop") || "utama";
@@ -515,7 +517,9 @@ async function remote() {
         ? "owner"
         : myProfile.role === "cashier"
           ? "kasir"
-          : null;
+          : myProfile.role === "barber"
+            ? "barber"
+            : null;
 
     if (!uiRole) {
       throw Error(
@@ -566,7 +570,7 @@ async function remote() {
         .from("bookings")
         .select("*")
         .eq("branch_id", branch.id)
-        .in("status", ["pending", "confirmed", "in_progress"])
+        .in("status", ["pending", "confirmed", "checked_in", "in_progress"])
         .order("start_time"),
       (() => {
             const today = dateKey(Date.now());
@@ -697,7 +701,9 @@ async function remote() {
         kind: bk.booking_type === "walk_in" ? "Walk-in" : "Booking",
         start,
         minutes: Math.max(1, Math.round((blocked - start) / 60000)),
-        here: bk.status === "in_progress",
+        status: bk.status,
+        here: ["checked_in", "in_progress"].includes(bk.status),
+        started: bk.status === "in_progress",
       };
       return item;
     });
@@ -879,6 +885,26 @@ async function remote() {
         const res = checkRpc(data, error, "Gagal membuat booking.");
         if (locked(res)) return denied;
         return { message: "Booking berhasil disimpan." };
+      }
+
+      if (a.type === "reschedule") {
+        const barber = cache.barbersByName.get(a.barber);
+        const service = cache.servicesByName.get(a.service);
+        if (!barber || !service) {
+          throw Error("Kapster atau layanan tidak ditemukan.");
+        }
+        const { data, error } = await client.rpc("member_reschedule_booking", {
+          p_branch_slug: shop,
+          p_phone_wa: memSess.phone,
+          p_session_token: memSess.sessionToken || null,
+          p_booking_id: a.id,
+          p_barber_id: barber.id,
+          p_service_id: service.id,
+          p_new_start_time: new Date(a.start).toISOString(),
+        });
+        const res = checkRpc(data, error, "Gagal menjadwalkan ulang.");
+        if (locked(res)) return denied;
+        return { message: res.message || "Jadwal booking berhasil diubah." };
       }
 
       if (a.type === "cancel") {
@@ -1115,12 +1141,13 @@ async function remote() {
       }
 
       if (a.type === "present") {
-        const { error } = await client
-          .from("bookings")
-          .update({ status: "in_progress" })
-          .eq("id", a.id);
-        if (error) throw Error(error.message);
-        return { message: "Pelanggan ditandai hadir." };
+        const { data, error } = await client.rpc("staff_checkin_booking", {
+          p_booking_id: a.id,
+          p_next_status: a.stage === "checked_in" ? "checked_in" : "in_progress",
+        });
+        const res = checkRpc(data, error, "Gagal memperbarui status kehadiran.");
+        if (locked(res)) return denied;
+        return { message: res.message || "Pelanggan ditandai hadir." };
       }
 
       if (a.type === "link") {
@@ -1243,6 +1270,20 @@ async function remote() {
       }
 
       throw Error("Aksi kasir tidak dikenal.");
+    }
+
+    // 5. BARBER WRITES (Own schedule check-in / start service)
+    if (role === "barber") {
+      if (a.type === "present") {
+        const { data, error } = await client.rpc("staff_checkin_booking", {
+          p_booking_id: a.id,
+          p_next_status: a.stage === "checked_in" ? "checked_in" : "in_progress",
+        });
+        const res = checkRpc(data, error, "Gagal memperbarui status jadwal.");
+        if (locked(res)) return denied;
+        return { message: res.message || "Status layanan diperbarui." };
+      }
+      throw Error("Aksi kapster tidak dikenal.");
     }
 
     throw Error("Akses tidak diizinkan.");
